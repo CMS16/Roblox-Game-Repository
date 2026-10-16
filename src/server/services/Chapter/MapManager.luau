@@ -157,11 +157,32 @@ local function createPlaceholderMap(chapterId: number): Model
 end
 
 --[[
+	Unloads the active map model from Workspace and restores workspace Baseplate.
+--]]
+local function unloadMap()
+	if currentMapModel then
+		currentMapModel:Destroy()
+		currentMapModel = nil
+		print("[MapManager] Active chapter map unloaded from Workspace.")
+	end
+
+	-- Restore default workspace Baseplate
+	if hiddenBaseplate and hiddenBaseplate.Parent then
+		hiddenBaseplate.Transparency = 0
+		hiddenBaseplate.CanCollide = true
+		hiddenBaseplate = nil
+		print("[MapManager] Default Workspace.Baseplate restored (Transparency=0, CanCollide=true).")
+	end
+end
+
+MapManager.UnloadMap = unloadMap
+
+--[[
 	Loads a chapter map into Workspace.
 	Checks ServerStorage first, falling back to procedural placeholder geometry.
 --]]
 function MapManager.LoadMap(chapterId: number): Model
-	MapManager.UnloadMap()
+	unloadMap()
 
 	-- Look for pre-built map in ServerStorage
 	local mapName = string.format("Chapter%d_Map", chapterId)
@@ -208,25 +229,6 @@ function MapManager.GetPart(partName: string): BasePart?
 		return found
 	end
 	return nil
-end
-
---[[
-	Unloads the active map model from Workspace and restores workspace Baseplate.
---]]
-function MapManager.UnloadMap()
-	if currentMapModel then
-		currentMapModel:Destroy()
-		currentMapModel = nil
-		print("[MapManager] Active chapter map unloaded from Workspace.")
-	end
-
-	-- Restore default workspace Baseplate
-	if hiddenBaseplate and hiddenBaseplate.Parent then
-		hiddenBaseplate.Transparency = 0
-		hiddenBaseplate.CanCollide = true
-		hiddenBaseplate = nil
-		print("[MapManager] Default Workspace.Baseplate restored (Transparency=0, CanCollide=true).")
-	end
 end
 
 --[[

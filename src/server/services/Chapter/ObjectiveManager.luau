@@ -50,7 +50,7 @@ local objectiveUpdateEvent: RemoteEvent
 --[[
 	Ensures the ObjectiveUpdate RemoteEvent exists in ReplicatedStorage.Remotes.
 --]]
-function ObjectiveManager.ensureRemotes()
+local function ensureRemotes()
 	local folder = ReplicatedStorage:FindFirstChild("Remotes")
 	if not folder then
 		folder = Instance.new("Folder")
@@ -66,6 +66,8 @@ function ObjectiveManager.ensureRemotes()
 	end
 end
 
+ObjectiveManager.ensureRemotes = ensureRemotes
+
 --[[
 	Clears all active script connections listening for objective completion.
 --]]
@@ -75,6 +77,20 @@ local function clearConnections()
 	end
 	table.clear(activeConnections)
 end
+
+--[[
+	Cleans up all connections and reset state when unloading a chapter.
+--]]
+local function cleanup()
+	clearConnections()
+	isObjectiveActive = false
+	activeConfig = nil
+	activePlayer = nil
+	onCompleteCallback = nil
+	currentObjectiveIndex = 1
+end
+
+ObjectiveManager.Cleanup = cleanup
 
 --[[
 	Forward declaration for recursive objective advancement.
@@ -274,7 +290,7 @@ end
 	Initializes and starts the objective manager for a player and chapter configuration.
 --]]
 function ObjectiveManager.Start(player: Player, config: ChapterConfig, onComplete: () -> ())
-	ObjectiveManager.Cleanup()
+	cleanup()
 	ensureRemotes()
 
 	activePlayer = player
@@ -283,6 +299,8 @@ function ObjectiveManager.Start(player: Player, config: ChapterConfig, onComplet
 	onCompleteCallback = onComplete
 
 	startObjective(1)
+
+	print("[ObjectiveManager] Started, Objective 1 active")
 end
 
 --[[
@@ -310,18 +328,6 @@ end
 --]]
 function ObjectiveManager.GetCurrentIndex(): number
 	return currentObjectiveIndex
-end
-
---[[
-	Cleans up all connections and reset state when unloading a chapter.
---]]
-function ObjectiveManager.Cleanup()
-	clearConnections()
-	isObjectiveActive = false
-	activeConfig = nil
-	activePlayer = nil
-	onCompleteCallback = nil
-	currentObjectiveIndex = 1
 end
 
 return ObjectiveManager

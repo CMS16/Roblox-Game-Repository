@@ -49,7 +49,7 @@ local finishedConn: RBXScriptConnection? = nil
 --[[
 	Ensures the necessary RemoteEvents for dialogue replication exist.
 --]]
-function DialogueManager.ensureRemotes()
+local function ensureRemotes()
 	local folder = ReplicatedStorage:FindFirstChild("Remotes")
 	if not folder then
 		folder = Instance.new("Folder")
@@ -79,13 +79,15 @@ function DialogueManager.ensureRemotes()
 	end
 end
 
+DialogueManager.ensureRemotes = ensureRemotes
+
 --[[
 	Initializes the dialogue manager with a chapter configuration.
 --]]
 function DialogueManager.Init(config: ChapterConfig, saveService: any)
 	activeConfig = config
 	activeDialogueSession = nil
-	DialogueManager.ensureRemotes()
+	ensureRemotes()
 
 	-- Disconnect any previous connections
 	if choiceConn then choiceConn:Disconnect(); choiceConn = nil end
