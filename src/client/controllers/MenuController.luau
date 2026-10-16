@@ -2,7 +2,10 @@
 --[[
 	MenuController.luau
 	Client-side controller managing the Main Menu interface.
-	All service lookups use timeout-guarded WaitForChild so failures are visible.
+	- Builds MenuGui and all views dynamically in LocalPlayer.PlayerGui
+	- Complete diagnostics on ScreenGui and MainMenuFrame properties
+	- Looping cinematic camera drift strictly facing MenuCameraTarget (never the sky)
+	- Volume settings, audio fading, and exit confirmation dialog
 --]]
 
 print("[MenuController] Module loading...")
@@ -12,7 +15,7 @@ local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- Safe Shared access: 15-second timeout so the error is visible
+-- Safe Shared access with timeout
 local Shared = ReplicatedStorage:WaitForChild("Shared", 15)
 if not Shared then
 	error("[MenuController] FATAL: ReplicatedStorage.Shared not found within 15s")
@@ -22,13 +25,11 @@ local Constants = require(Shared:WaitForChild("Constants"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
 print("[MenuController] Shared modules required OK.")
 
--- UI sub-modules: script is inside StarterPlayerScripts/controllers;
--- Parent is StarterPlayerScripts, which also holds the ui folder.
-local StarterPlayerScripts = script.Parent.Parent -- controllers -> StarterPlayerScripts
+-- UI sub-modules
+local StarterPlayerScripts = script.Parent.Parent
 local UI = StarterPlayerScripts:WaitForChild("ui", 15)
 if not UI then
-	error("[MenuController] FATAL: ui folder not found in StarterPlayerScripts within 15s. Children: "
-		.. table.concat(table.map and {} or {}, ", "))
+	error("[MenuController] FATAL: ui folder not found in StarterPlayerScripts within 15s")
 end
 print("[MenuController] ui folder found.")
 
@@ -40,7 +41,7 @@ local Dialog = require(UI:WaitForChild("Dialog"))
 print("[MenuController] UI modules required OK.")
 
 local player = Players.LocalPlayer
-local camera = workspace.CurrentCamera
+local camera: Camera = workspace.CurrentCamera
 
 local MenuController = {}
 MenuController.__index = MenuController
@@ -106,38 +107,68 @@ end
 function MenuController:Start()
 	print("[MenuController] Start() called.")
 
-	-- PlayerGui is always accessible on the LocalPlayer immediately
+	-- 1. Acquire LocalPlayer.PlayerGui
 	local playerGui = player:WaitForChild("PlayerGui", 10)
 	if not playerGui then
-		warn("[MenuController] PlayerGui not found! Cannot build UI.")
+		warn("[MenuController] FATAL: PlayerGui not found within 10s!")
 		return
 	end
-	print("[MenuController] PlayerGui found.")
+	print("[MenuController] PlayerGui acquired.")
 
-	-- MenuGui is replicated from StarterGui -> PlayerGui when the player joins.
-	-- We try to find it first; if it hasn't replicated yet, create it ourselves.
-	local existingGui = playerGui:FindFirstChild("MenuGui")
-	if existingGui and existingGui:IsA("ScreenGui") then
-		menuGui = existingGui :: ScreenGui
-		print("[MenuController] Found existing MenuGui in PlayerGui.")
-	else
-		-- Create it directly – this is the guaranteed path
-		print("[MenuController] Creating MenuGui in PlayerGui directly.")
-		local newGui = Instance.new("ScreenGui")
-		newGui.Name = "MenuGui"
-		newGui.ResetOnSpawn = false
-		newGui.IgnoreGuiInset = true
-		newGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-		newGui.DisplayOrder = 10
-		newGui.Parent = playerGui
-		menuGui = newGui
+	-- 2. Build ScreenGui cleanly in code directly into PlayerGui
+	-- Clean up any existing stale instance first
+	local existing = playerGui:FindFirstChild("MenuGui")
+	if existing then
+		existing:Destroy()
 	end
 
-	print("[MenuController] Building UI...")
+	local newGui = Instance.new("ScreenGui")
+	newGui.Name = "MenuGui"
+	newGui.Enabled = true
+	newGui.ResetOnSpawn = false
+	newGui.IgnoreGuiInset = true
+	newGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	newGui.DisplayOrder = 10
+	newGui.Parent = playerGui
+	menuGui = newGui
+
+	-- 3. Build UI views inside MenuGui
+	print("[MenuController] Building UI components inside MenuGui...")
 	self:BuildUI(menuGui)
 
-	print("[MenuController] Opening menu...")
+	-- 4. Open Menu
+	print("[MenuController] Opening main menu...")
 	self:OpenMenu()
+
+	-- 5. Diagnostic Prints (as requested in A.1 & A.2)
+	print(string.format("[MenuController] ScreenGui Name: %s, Parent: %s, Enabled: %s, DisplayOrder: %d",
+		menuGui.Name,
+		menuGui.Parent and menuGui.Parent.Name or "nil",
+		tostring(menuGui.Enabled),
+		menuGui.DisplayOrder
+	))
+
+	task.defer(function()
+		local rootFrame = mainViewInstance and mainViewInstance.Frame
+		if rootFrame then
+			print(string.format("[MenuController] MainMenuFrame Visible: %s, AbsoluteSize: %s, AbsolutePosition: %s",
+				tostring(rootFrame.Visible),
+				tostring(rootFrame.AbsoluteSize),
+				tostring(rootFrame.AbsolutePosition)
+			))
+		else
+			warn("[MenuController] MainMenuFrame not found in mainViewInstance!")
+		end
+
+		local childrenNames = {}
+		for _, child in ipairs(playerGui:GetChildren()) do
+			table.insert(childrenNames, string.format("%s (%s)", child.Name, child.ClassName))
+		end
+		print(string.format("[MenuController] PlayerGui children (%d): %s",
+			#childrenNames,
+			table.concat(childrenNames, ", ")
+		))
+	end)
 
 	print("[MenuController] Start() complete - menu should be visible.")
 end
@@ -147,7 +178,7 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 
 function MenuController:BuildUI(gui: ScreenGui)
-	local controllers = script.Parent -- controllers folder
+	local controllers = script.Parent
 	local ChapterSelectController = require(controllers:WaitForChild("ChapterSelectController"))
 
 	mainViewInstance = MainMenuView.Create(gui, {
@@ -253,20 +284,23 @@ function MenuController:FadeMusic(fadeIn: boolean)
 	else
 		local t = Theme.Tween(menuSound, { Volume = 0 }, Constants.AUDIO.MUSIC_FADE_DURATION)
 		t.Completed:Connect(function()
-			if not isMenuOpen then menuSound:Stop() end
+			if not isMenuOpen and menuSound then menuSound:Stop() end
 		end)
 	end
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- Camera Pan
+-- Camera Pan (Strictly facing MenuCameraTarget -- Never the sky)
 -- ─────────────────────────────────────────────────────────────────────────────
 
 function MenuController:StartCameraPan()
 	if isDrifting then return end
 	isDrifting = true
 
-	-- Refresh camera reference in case it was replaced
+	-- Wait until workspace.CurrentCamera is valid
+	while not workspace.CurrentCamera do
+		task.wait()
+	end
 	camera = workspace.CurrentCamera
 
 	camera.CameraType = Enum.CameraType.Scriptable
@@ -276,7 +310,6 @@ function MenuController:StartCameraPan()
 	if not cameraTypeConn then
 		cameraTypeConn = camera:GetPropertyChangedSignal("CameraType"):Connect(function()
 			if isDrifting and camera.CameraType ~= Enum.CameraType.Scriptable then
-				print("[MenuController] Resetting camera to Scriptable (was overridden).")
 				camera.CameraType = Enum.CameraType.Scriptable
 			end
 		end)
@@ -292,16 +325,28 @@ function MenuController:StartCameraPan()
 		end)
 	end
 
+	-- 1. Determine focus target point (never look at the sky)
+	local targetPart = workspace:FindFirstChild("MenuCameraTarget") :: BasePart?
+	local targetPos = targetPart and targetPart.Position or Vector3.new(0, 6, 0)
+	print(string.format("[MenuController] Camera target position: (%.1f, %.1f, %.1f)", targetPos.X, targetPos.Y, targetPos.Z))
+
+	local function getLookAtCFrame(pointPos: Vector3): CFrame
+		return CFrame.lookAt(pointPos, targetPos)
+	end
+
+	-- 2. Find and sort waypoints in MenuCameraPath
 	local pathFolder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME)
 	if not pathFolder then
-		warn(string.format("[MenuController] Workspace.%s missing – using fallback CFrame.", Constants.CAMERA.PATH_FOLDER_NAME))
-		camera.CFrame = Constants.CAMERA.FALLBACK_CFRAME
+		warn(string.format("[MenuController] Workspace.%s missing – using calculated fallback CFrame.", Constants.CAMERA.PATH_FOLDER_NAME))
+		camera.CFrame = getLookAtCFrame(Vector3.new(0, 20, 55))
 		return
 	end
 
 	local waypoints: { BasePart } = {}
 	for _, child in ipairs(pathFolder:GetChildren()) do
-		if child:IsA("BasePart") then table.insert(waypoints, child) end
+		if child:IsA("BasePart") then
+			table.insert(waypoints, child)
+		end
 	end
 
 	table.sort(waypoints, function(a, b)
@@ -309,28 +354,41 @@ function MenuController:StartCameraPan()
 	end)
 
 	if #waypoints < 2 then
-		warn("[MenuController] Not enough waypoints – using fallback CFrame.")
-		camera.CFrame = (#waypoints == 1 and waypoints[1].CFrame) or Constants.CAMERA.FALLBACK_CFRAME
+		warn("[MenuController] Not enough waypoints in MenuCameraPath – using single point.")
+		if #waypoints == 1 then
+			camera.CFrame = getLookAtCFrame(waypoints[1].Position)
+		else
+			camera.CFrame = getLookAtCFrame(Vector3.new(0, 20, 55))
+		end
 		return
 	end
 
-	camera.CFrame = waypoints[1].CFrame
+	-- Set initial camera position facing the target
+	camera.CFrame = getLookAtCFrame(waypoints[1].Position)
 	local currentIndex = 1
 
 	local function driftToNext()
 		if not isDrifting then return end
 		currentIndex = (currentIndex % #waypoints) + 1
-		local target = waypoints[currentIndex]
-		local info = TweenInfo.new(Constants.CAMERA.DRIFT_WAYPOINT_TIME, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-		currentActiveCameraTween = TweenService:Create(camera, info, { CFrame = target.CFrame })
+		local targetPoint = waypoints[currentIndex]
+		local targetCFrame = getLookAtCFrame(targetPoint.Position)
+
+		local info = TweenInfo.new(
+			Constants.CAMERA.DRIFT_WAYPOINT_TIME,
+			Enum.EasingStyle.Sine,
+			Enum.EasingDirection.InOut
+		)
+		currentActiveCameraTween = TweenService:Create(camera, info, { CFrame = targetCFrame })
 		currentActiveCameraTween.Completed:Connect(function(state)
-			if state == Enum.PlaybackState.Completed and isDrifting then driftToNext() end
+			if state == Enum.PlaybackState.Completed and isDrifting then
+				driftToNext()
+			end
 		end)
 		currentActiveCameraTween:Play()
 	end
 
 	driftToNext()
-	print("[MenuController] Camera drift started.")
+	print(string.format("[MenuController] Camera drift active across %d circular waypoints.", #waypoints))
 end
 
 function MenuController:StopCameraPan()

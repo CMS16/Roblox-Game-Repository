@@ -4,8 +4,8 @@
 	View controller for the Primary Main Menu Screen matching Design A:
 	- Left stacked buttons (Start, Options, Credits, Exit)
 	- Header with classification preheader, Title, and Tagline
-	- Clean layout scaling across PC, Tablet, and Mobile
-	- Smooth transition slide/fade animations
+	- Left-side subtle atmospheric vignette gradient for guaranteed high contrast
+	- Zero-risk on-screen positioning and smooth transitions
 --]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -32,20 +32,43 @@ export type MainMenuViewInstance = {
 }
 
 function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallbacks): MainMenuViewInstance
-	-- Main Container Frame
+	-- Main Container Frame (Full screen)
 	local frame = Instance.new("Frame")
 	frame.Name = "MainMenuFrame"
-	frame.Size = UDim2.new(1, 0, 1, 0)
-	frame.Position = UDim2.new(0, 0, 0, 0)
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.Position = UDim2.fromScale(0, 0)
 	frame.BackgroundTransparency = 1
+	frame.Visible = true
 	frame.ZIndex = 10
 	frame.Parent = parentGui
 
-	-- Content Margin Wrapper (respects mobile notch & safe area padding)
+	-- Atmospheric Left Vignette (Ensures text is 100% visible and contrasty against any 3D backdrop)
+	local leftVignette = Instance.new("Frame")
+	leftVignette.Name = "LeftVignette"
+	leftVignette.Size = UDim2.new(0.65, 0, 1, 0)
+	leftVignette.Position = UDim2.new(0, 0, 0, 0)
+	leftVignette.BackgroundColor3 = Constants.THEME.COLOR_BACKGROUND_DARK
+	leftVignette.BackgroundTransparency = 0.35
+	leftVignette.BorderSizePixel = 0
+	leftVignette.ZIndex = 10
+	leftVignette.Parent = frame
+
+	local gradient = Instance.new("UIGradient")
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.5, 0.15),
+		NumberSequenceKeypoint.new(0.85, 0.6),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	gradient.Parent = leftVignette
+
+	-- Content Margin Wrapper (Respects screen safe areas)
 	local contentWrapper = Instance.new("Frame")
 	contentWrapper.Name = "ContentWrapper"
-	contentWrapper.Size = UDim2.new(1, 0, 1, 0)
+	contentWrapper.Size = UDim2.fromScale(1, 1)
+	contentWrapper.Position = UDim2.fromScale(0, 0)
 	contentWrapper.BackgroundTransparency = 1
+	contentWrapper.ZIndex = 11
 	contentWrapper.Parent = frame
 	Theme.CreatePadding(contentWrapper, 48, 48, 56, 56)
 
@@ -55,6 +78,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	headerContainer.Size = UDim2.new(0.6, 0, 0, 140)
 	headerContainer.Position = UDim2.new(0, 0, 0, 0)
 	headerContainer.BackgroundTransparency = 1
+	headerContainer.ZIndex = 12
 	headerContainer.Parent = contentWrapper
 
 	local headerLayout = Instance.new("UIListLayout")
@@ -73,6 +97,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	preheader.TextColor3 = Constants.THEME.COLOR_ACCENT
 	preheader.TextXAlignment = Enum.TextXAlignment.Left
 	preheader.Text = Constants.PREHEADER
+	preheader.ZIndex = 12
 	preheader.Parent = headerContainer
 
 	-- 2. Title: [GAME TITLE]
@@ -86,6 +111,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	title.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Text = Constants.GAME_TITLE
+	title.ZIndex = 12
 	title.Parent = headerContainer
 
 	-- 3. Tagline: [TAGLINE]
@@ -99,14 +125,16 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	tagline.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
 	tagline.TextXAlignment = Enum.TextXAlignment.Left
 	tagline.Text = Constants.TAGLINE
+	tagline.ZIndex = 12
 	tagline.Parent = headerContainer
 
 	-- Left-Stacked Buttons Container (Design A)
 	local buttonContainer = Instance.new("Frame")
 	buttonContainer.Name = "ButtonContainer"
-	buttonContainer.Size = UDim2.new(0, 240, 0, 240)
-	buttonContainer.Position = UDim2.new(0, 0, 0.44, 0)
+	buttonContainer.Size = UDim2.new(0, 260, 0, 240)
+	buttonContainer.Position = UDim2.new(0, 0, 0.42, 0)
 	buttonContainer.BackgroundTransparency = 1
+	buttonContainer.ZIndex = 12
 	buttonContainer.Parent = contentWrapper
 
 	local buttonLayout = Instance.new("UIListLayout")
@@ -114,13 +142,14 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	buttonLayout.Padding = UDim.new(0, 10)
 	buttonLayout.Parent = buttonContainer
 
-	-- 1. START Button (Emphasized with accent amber background)
+	-- 1. START Button (Emphasized with amber accent fill)
 	local startBtn = Button.Create({
 		Text = "START",
 		Type = "Emphasized",
 		LayoutOrder = 1,
 		OnClick = callbacks.OnStart,
 	})
+	startBtn.ZIndex = 13
 	startBtn.Parent = buttonContainer
 
 	-- 2. OPTIONS Button
@@ -130,6 +159,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 		LayoutOrder = 2,
 		OnClick = callbacks.OnOptions,
 	})
+	optionsBtn.ZIndex = 13
 	optionsBtn.Parent = buttonContainer
 
 	-- 3. CREDITS Button
@@ -139,6 +169,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 		LayoutOrder = 3,
 		OnClick = callbacks.OnCredits,
 	})
+	creditsBtn.ZIndex = 13
 	creditsBtn.Parent = buttonContainer
 
 	-- 4. EXIT Button
@@ -148,6 +179,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 		LayoutOrder = 4,
 		OnClick = callbacks.OnExit,
 	})
+	exitBtn.ZIndex = 13
 	exitBtn.Parent = buttonContainer
 
 	-- Bottom Metadata / Version tag
@@ -161,6 +193,7 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	footer.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
 	footer.TextXAlignment = Enum.TextXAlignment.Left
 	footer.Text = string.format("BUILD // %s", Constants.VERSION)
+	footer.ZIndex = 12
 	footer.Parent = contentWrapper
 
 	local selfObj = {} :: MainMenuViewInstance
@@ -168,12 +201,15 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 
 	function selfObj:Show()
 		frame.Visible = true
-		contentWrapper.Position = UDim2.new(-0.05, 0, 0, 0)
+		contentWrapper.Visible = true
+		contentWrapper.Position = UDim2.new(-0.02, 0, 0, 0)
 		Theme.Tween(contentWrapper, { Position = UDim2.new(0, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION)
+		Theme.Tween(leftVignette, { BackgroundTransparency = 0.35 }, Constants.THEME.TRANSITION_DURATION)
 	end
 
 	function selfObj:Hide()
-		Theme.Tween(contentWrapper, { Position = UDim2.new(-0.05, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION).Completed:Connect(function()
+		Theme.Tween(leftVignette, { BackgroundTransparency = 1 }, Constants.THEME.TRANSITION_DURATION)
+		Theme.Tween(contentWrapper, { Position = UDim2.new(-0.02, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION).Completed:Connect(function()
 			frame.Visible = false
 		end)
 	end
@@ -186,4 +222,3 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 end
 
 return table.freeze(MainMenuView)
-

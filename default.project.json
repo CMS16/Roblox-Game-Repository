@@ -23,11 +23,6 @@
       }
     },
 
-    "StarterGui": {
-      "$className": "StarterGui",
-      "$path": "src/gui"
-    },
-
     "Workspace": {
       "$properties": {
         "FilteringEnabled": true
@@ -54,6 +49,16 @@
           ]
         }
       },
+      "MenuCameraTarget": {
+        "$className": "Part",
+        "$properties": {
+          "Anchored": true,
+          "CanCollide": false,
+          "Transparency": 1,
+          "Size": [2, 2, 2],
+          "Position": [0, 6, 0]
+        }
+      },
       "MenuCameraPath": {
         "$className": "Folder",
         "Point1": {
@@ -63,7 +68,7 @@
             "CanCollide": false,
             "Transparency": 1,
             "Size": [2, 2, 2],
-            "CFrame": [0, 16, 50, 1, 0, 0, 0, 0.9659, 0.2588, 0, -0.2588, 0.9659]
+            "Position": [0, 20, 55]
           }
         },
         "Point2": {
@@ -73,7 +78,7 @@
             "CanCollide": false,
             "Transparency": 1,
             "Size": [2, 2, 2],
-            "CFrame": [35, 19, 35, 0.9659, -0.0669, 0.25, 0, 0.9659, 0.2588, -0.2588, -0.25, 0.933]
+            "Position": [48, 20, 20]
           }
         },
         "Point3": {
@@ -83,7 +88,27 @@
             "CanCollide": false,
             "Transparency": 1,
             "Size": [2, 2, 2],
-            "CFrame": [-35, 21, 20, 0.9659, 0.0669, -0.25, 0, 0.9659, 0.2588, 0.2588, -0.25, 0.933]
+            "Position": [30, 20, -45]
+          }
+        },
+        "Point4": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "CanCollide": false,
+            "Transparency": 1,
+            "Size": [2, 2, 2],
+            "Position": [-30, 20, -45]
+          }
+        },
+        "Point5": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "CanCollide": false,
+            "Transparency": 1,
+            "Size": [2, 2, 2],
+            "Position": [-48, 20, 20]
           }
         }
       }
