@@ -26,19 +26,21 @@ export type MainMenuViewCallbacks = {
 }
 
 export type MainMenuViewInstance = {
-	Frame: Frame,
+	Frame: CanvasGroup,
 	Show: (self: MainMenuViewInstance) -> (),
 	Hide: (self: MainMenuViewInstance) -> (),
 	Destroy: (self: MainMenuViewInstance) -> (),
 }
 
 function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallbacks): MainMenuViewInstance
-	-- Main Container Frame (Full screen)
-	local frame = Instance.new("Frame")
+	-- Main Container CanvasGroup (Full screen unit fade)
+	local frame = Instance.new("CanvasGroup")
 	frame.Name = "MainMenuFrame"
 	frame.Size = UDim2.fromScale(1, 1)
 	frame.Position = UDim2.fromScale(0, 0)
 	frame.BackgroundTransparency = 1
+	frame.GroupTransparency = 0
+	frame.BorderSizePixel = 0
 	frame.Visible = true
 	frame.ZIndex = 10
 	frame.Parent = parentGui
@@ -309,17 +311,13 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 
 	function selfObj:Show()
 		frame.Visible = true
-		contentWrapper.Visible = true
-		contentWrapper.Position = UDim2.new(-0.02, 0, 0, 0)
-		Theme.Tween(contentWrapper, { Position = UDim2.new(0, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION)
-		Theme.Tween(leftVignette, { BackgroundTransparency = 0.35 }, Constants.THEME.TRANSITION_DURATION)
+		frame.Position = UDim2.new(0, 0, 0, 0)
+		frame.GroupTransparency = 0
 	end
 
 	function selfObj:Hide()
-		Theme.Tween(leftVignette, { BackgroundTransparency = 1 }, Constants.THEME.TRANSITION_DURATION)
-		Theme.Tween(contentWrapper, { Position = UDim2.new(-0.02, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION).Completed:Connect(function()
-			frame.Visible = false
-		end)
+		frame.Visible = false
+		frame.GroupTransparency = 1
 	end
 
 	function selfObj:Destroy()

@@ -13,6 +13,7 @@ print("[MenuController] Module loading...")
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -90,6 +91,23 @@ local characterAddedConn: RBXScriptConnection? = nil
 local menuSound: Sound? = nil
 local currentMusicVolume = Constants.DEFAULT_SETTINGS.MusicVolume
 local currentSfxVolume = Constants.DEFAULT_SETTINGS.SfxVolume
+
+-- Screen Transition State & Constants (Phase 3 Step A)
+local SLIDE_OFFSET_PX = 24
+local TRANSITION_DURATION = 0.35
+local TRANSITION_TWEEN_INFO = TweenInfo.new(
+	TRANSITION_DURATION,
+	Enum.EasingStyle.Quint,
+	Enum.EasingDirection.Out
+)
+
+local isTransitioning = false
+local isChapterSelectOpen = false
+local currentTransitionSessionId = 0
+local activeScreenTweens: { [Instance]: Tween } = {}
+local inputBeganConn: RBXScriptConnection? = nil
+local openChapterSelect: () -> ()
+local returnToMainMenu: () -> ()
 
 print("[MenuController] Module loaded successfully.")
 
@@ -209,7 +227,190 @@ function MenuController:Start()
 		))
 	end)
 
+	-- 6. Keyboard & Gamepad Input Navigation (Escape and Gamepad B as BACK while Chapter Select is open)
+	if not inputBeganConn then
+		inputBeganConn = UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+			if gameProcessed then
+				return
+			end
+
+			if not isChapterSelectOpen then
+				return
+			end
+
+			if input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB then
+				print(string.format("[MenuController] BACK triggered via input (%s).", input.KeyCode.Name))
+				returnToMainMenu()
+			end
+		end)
+	end
+
 	print("[MenuController] Start() complete - menu should be visible.")
+end
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Smooth Screen Transitions (Phase 3 Step A)
+-- ─────────────────────────────────────────────────────────────────────────────
+
+local function cancelScreenTween(target: Instance)
+	local tw = activeScreenTweens[target]
+	if tw then
+		tw:Cancel()
+		activeScreenTweens[target] = nil
+	end
+end
+
+--[[
+	Shared screen transition function for START and BACK.
+	Animates outgoing and incoming CanvasGroups concurrently with overlap.
+	- Direction "forward" (START: Main Menu -> Chapter Select):
+	    Outgoing slides 0 -> -24px, GroupTransparency 0 -> 1.
+	    Incoming slides +24px -> 0, GroupTransparency 1 -> 0.
+	- Direction "backward" (BACK: Chapter Select -> Main Menu):
+	    Outgoing slides 0 -> +24px, GroupTransparency 0 -> 1.
+	    Incoming slides -24px -> 0, GroupTransparency 1 -> 0.
+	- BACK is the exact mirror of START.
+	- Duration: 0.35s with Enum.EasingStyle.Quint and Enum.EasingDirection.Out.
+	- Outgoing screen is kept visible until its tween's Completed event fires.
+	- Lock (isTransitioning) prevents re-entrance and logs warnings when locked.
+	- Cancels any running tween on a screen before starting a new one.
+--]]
+local function transitionScreens(
+	outgoingGroup: CanvasGroup,
+	incomingGroup: CanvasGroup,
+	direction: "forward" | "backward",
+	onStarted: (() -> ())?,
+	onCompleted: (() -> ())?
+): boolean
+	if isTransitioning then
+		warn(string.format("[MenuController] Transition requested (%s) while locked (isTransitioning=true); ignoring.", direction))
+		return false
+	end
+
+	isTransitioning = true
+	currentTransitionSessionId += 1
+	local sessionId = currentTransitionSessionId
+
+	-- Cancel any tween still running on either screen
+	cancelScreenTween(outgoingGroup)
+	cancelScreenTween(incomingGroup)
+
+	local sign = if direction == "forward" then 1 else -1
+	local outgoingEndOffset = -sign * SLIDE_OFFSET_PX
+	local incomingStartOffset = sign * SLIDE_OFFSET_PX
+
+	-- Setup incoming screen (visible but transparent at initial offset)
+	incomingGroup.Visible = true
+	incomingGroup.GroupTransparency = 1
+	incomingGroup.Position = UDim2.new(0, incomingStartOffset, 0, 0)
+
+	-- Ensure outgoing screen starts at resting position and visible
+	outgoingGroup.Visible = true
+	outgoingGroup.GroupTransparency = 0
+	outgoingGroup.Position = UDim2.new(0, 0, 0, 0)
+
+	if onStarted then
+		onStarted()
+	end
+
+	local outgoingTween = TweenService:Create(outgoingGroup, TRANSITION_TWEEN_INFO, {
+		Position = UDim2.new(0, outgoingEndOffset, 0, 0),
+		GroupTransparency = 1,
+	})
+	activeScreenTweens[outgoingGroup] = outgoingTween
+
+	local incomingTween = TweenService:Create(incomingGroup, TRANSITION_TWEEN_INFO, {
+		Position = UDim2.new(0, 0, 0, 0),
+		GroupTransparency = 0,
+	})
+	activeScreenTweens[incomingGroup] = incomingTween
+
+	local completedCount = 0
+	local function checkDone()
+		if currentTransitionSessionId ~= sessionId then return end
+		completedCount += 1
+		if completedCount >= 2 then
+			isTransitioning = false
+			if onCompleted then
+				onCompleted()
+			end
+		end
+	end
+
+	outgoingTween.Completed:Connect(function(state)
+		if currentTransitionSessionId == sessionId then
+			if state == Enum.PlaybackState.Completed then
+				outgoingGroup.Visible = false
+			end
+			activeScreenTweens[outgoingGroup] = nil
+			checkDone()
+		end
+	end)
+
+	incomingTween.Completed:Connect(function()
+		if currentTransitionSessionId == sessionId then
+			activeScreenTweens[incomingGroup] = nil
+			checkDone()
+		end
+	end)
+
+	outgoingTween:Play()
+	incomingTween:Play()
+
+	-- Safety timeout fallback in case of unexpected thread interruption
+	task.delay(TRANSITION_DURATION + 0.15, function()
+		if currentTransitionSessionId == sessionId and isTransitioning then
+			warn("[MenuController] Transition safety timeout triggered; clearing lock.")
+			isTransitioning = false
+			outgoingGroup.Visible = false
+			if onCompleted then
+				onCompleted()
+			end
+		end
+	end)
+
+	return true
+end
+
+openChapterSelect = function()
+	if not mainViewInstance or not chapterSelectViewInstance then return end
+	local controllers = script.Parent
+	local ChapterSelectController = require(controllers:WaitForChild("ChapterSelectController"))
+
+	transitionScreens(
+		mainViewInstance.Frame,
+		chapterSelectViewInstance.Frame,
+		"forward",
+		function()
+			chapterSelectViewInstance:PrepareForShow()
+			ChapterSelectController:OpenChapterSelect()
+			isChapterSelectOpen = true
+		end,
+		function()
+			print("[MenuController] Transition to Chapter Select completed.")
+		end
+	)
+end
+
+returnToMainMenu = function()
+	if not mainViewInstance or not chapterSelectViewInstance then return end
+	local controllers = script.Parent
+	local ChapterSelectController = require(controllers:WaitForChild("ChapterSelectController"))
+
+	transitionScreens(
+		chapterSelectViewInstance.Frame,
+		mainViewInstance.Frame,
+		"backward",
+		function()
+			-- On leaving Chapter Select, reset PLAY button to "PLAY" and clear debounce
+			chapterSelectViewInstance:ResetPlayButton()
+			ChapterSelectController:CloseChapterSelect()
+			isChapterSelectOpen = false
+		end,
+		function()
+			print("[MenuController] Transition to Main Menu completed.")
+		end
+	)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -223,9 +424,7 @@ function MenuController:BuildUI(gui: ScreenGui)
 	chapterSelectViewInstance = ChapterSelectView.Create(gui, {
 		OnBack = function()
 			print("[MenuController] ChapterSelect BACK pressed -> return to Main Menu.")
-			if chapterSelectViewInstance then chapterSelectViewInstance:Hide() end
-			if mainViewInstance then mainViewInstance:Show() end
-			ChapterSelectController:CloseChapterSelect()
+			returnToMainMenu()
 		end,
 		OnPlay = function(chapterId: number)
 			print(string.format("Play chapter: %d", chapterId))
@@ -236,21 +435,31 @@ function MenuController:BuildUI(gui: ScreenGui)
 	mainViewInstance = MainMenuView.Create(gui, {
 		OnStart = function()
 			print("[MenuController] START pressed -> opening Chapter Select.")
-			if mainViewInstance then mainViewInstance:Hide() end
-			if chapterSelectViewInstance then chapterSelectViewInstance:Show() end
-			ChapterSelectController:OpenChapterSelect()
+			openChapterSelect()
 		end,
 		OnOptions = function()
+			if isTransitioning then
+				warn("[MenuController] Options requested while transition locked; ignoring.")
+				return
+			end
 			print("[MenuController] OPTIONS pressed.")
 			if mainViewInstance then mainViewInstance:Hide() end
 			if optionsViewInstance then optionsViewInstance:Show() end
 		end,
 		OnCredits = function()
+			if isTransitioning then
+				warn("[MenuController] Credits requested while transition locked; ignoring.")
+				return
+			end
 			print("[MenuController] CREDITS pressed.")
 			if mainViewInstance then mainViewInstance:Hide() end
 			if creditsViewInstance then creditsViewInstance:Show() end
 		end,
 		OnExit = function()
+			if isTransitioning then
+				warn("[MenuController] Exit requested while transition locked; ignoring.")
+				return
+			end
 			print("[MenuController] EXIT pressed.")
 			self:PromptExit()
 		end,
@@ -297,13 +506,20 @@ end
 function MenuController:OpenMenu()
 	if isMenuOpen then return end
 	isMenuOpen = true
+	isChapterSelectOpen = false
+	isTransitioning = false
 	print("[MenuController] *** MENU IS NOW OPEN ***")
 
 	-- Hide Roblox default top bar buttons while menu is open
 	setCoreGuiEnabled(false)
 
 	if mainViewInstance then
+		cancelScreenTween(mainViewInstance.Frame)
 		mainViewInstance:Show()
+	end
+	if chapterSelectViewInstance then
+		cancelScreenTween(chapterSelectViewInstance.Frame)
+		chapterSelectViewInstance:Hide()
 	end
 
 	self:FadeMusic(true)
@@ -313,15 +529,23 @@ end
 function MenuController:CloseMenu()
 	if not isMenuOpen then return end
 	isMenuOpen = false
+	isChapterSelectOpen = false
+	isTransitioning = false
 	print("[MenuController] Menu closing.")
 
 	-- Restore Roblox default top bar buttons when menu closes / chapter begins
 	setCoreGuiEnabled(true)
 
-	if mainViewInstance then mainViewInstance:Hide() end
+	if mainViewInstance then
+		cancelScreenTween(mainViewInstance.Frame)
+		mainViewInstance:Hide()
+	end
 	if optionsViewInstance then optionsViewInstance:Hide() end
 	if creditsViewInstance then creditsViewInstance:Hide() end
-	if chapterSelectViewInstance then chapterSelectViewInstance:Hide() end
+	if chapterSelectViewInstance then
+		cancelScreenTween(chapterSelectViewInstance.Frame)
+		chapterSelectViewInstance:Hide()
+	end
 
 	self:FadeMusic(false)
 	self:StopCameraPan()

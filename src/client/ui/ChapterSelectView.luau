@@ -33,9 +33,11 @@ export type ChapterSelectCallbacks = {
 }
 
 export type ChapterSelectViewInstance = {
-	Frame: Frame,
+	Frame: CanvasGroup,
 	Show: (self: ChapterSelectViewInstance) -> (),
 	Hide: (self: ChapterSelectViewInstance) -> (),
+	PrepareForShow: (self: ChapterSelectViewInstance) -> (),
+	ResetPlayButton: (self: ChapterSelectViewInstance) -> (),
 	Destroy: (self: ChapterSelectViewInstance) -> (),
 	SelectChapter: (self: ChapterSelectViewInstance, chapterId: number) -> (),
 }
@@ -43,12 +45,14 @@ export type ChapterSelectViewInstance = {
 function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelectCallbacks): ChapterSelectViewInstance
 	local allChapters = ChapterData.GetAllChapters()
 
-	-- Root Container Frame
-	local rootFrame = Instance.new("Frame")
+	-- Root Container CanvasGroup (Full screen unit fade)
+	local rootFrame = Instance.new("CanvasGroup")
 	rootFrame.Name = "ChapterSelectFrame"
 	rootFrame.Size = UDim2.fromScale(1, 1)
 	rootFrame.Position = UDim2.fromScale(0, 0)
 	rootFrame.BackgroundTransparency = 1
+	rootFrame.GroupTransparency = 1
+	rootFrame.BorderSizePixel = 0
 	rootFrame.Visible = false
 	rootFrame.ZIndex = 20
 	rootFrame.Parent = parentGui
@@ -59,7 +63,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	backdrop.Size = UDim2.fromScale(1, 1)
 	backdrop.Position = UDim2.fromScale(0, 0)
 	backdrop.BackgroundColor3 = Constants.THEME.COLOR_BACKGROUND_DARK
-	backdrop.BackgroundTransparency = 0.4
+	backdrop.BackgroundTransparency = 0.35
 	backdrop.BorderSizePixel = 0
 	backdrop.ZIndex = 20
 	backdrop.Parent = rootFrame
@@ -830,34 +834,40 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	local selfObj = {} :: ChapterSelectViewInstance
 	selfObj.Frame = rootFrame
 
-	function selfObj:Show()
-		rootFrame.Visible = true
-
-		-- Reset debounce and button appearance on open
+	local function resetPlayButton()
 		isPlayDebounced = false
 		playBtnLabel.Text = "PLAY"
 		playBtn.BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG
+	end
 
-		-- Reset carousel to start and scroll selected card into view
+	local function prepareForShow()
+		resetPlayButton()
 		scrollingFrame.CanvasPosition = Vector2.new(0, 0)
-
-		contentWrapper.Position = UDim2.new(0.02, 0, 0, 0)
-		backdrop.BackgroundTransparency = 1
-		Theme.Tween(backdrop, { BackgroundTransparency = 0.35 }, Constants.THEME.TRANSITION_DURATION)
-		Theme.Tween(contentWrapper, { Position = UDim2.new(0, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION)
-
 		task.defer(function()
 			updateArrowStates()
 			scrollToCard(selectedChapterId, true)
 		end)
 	end
 
+	function selfObj:ResetPlayButton()
+		resetPlayButton()
+	end
+
+	function selfObj:PrepareForShow()
+		prepareForShow()
+	end
+
+	function selfObj:Show()
+		rootFrame.Visible = true
+		rootFrame.Position = UDim2.new(0, 0, 0, 0)
+		rootFrame.GroupTransparency = 0
+		prepareForShow()
+	end
+
 	function selfObj:Hide()
-		isPlayDebounced = false
-		Theme.Tween(backdrop, { BackgroundTransparency = 1 }, Constants.THEME.TRANSITION_DURATION)
-		Theme.Tween(contentWrapper, { Position = UDim2.new(0.02, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION).Completed:Connect(function()
-			rootFrame.Visible = false
-		end)
+		resetPlayButton()
+		rootFrame.Visible = false
+		rootFrame.GroupTransparency = 1
 	end
 
 	function selfObj:SelectChapter(chapterId: number)
