@@ -623,3 +623,4 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 end
 
 return table.freeze(ChapterSelectView)
+
