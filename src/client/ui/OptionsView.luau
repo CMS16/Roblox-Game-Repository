@@ -57,23 +57,28 @@ function OptionsView.Create(
 	overlay.BackgroundTransparency = 0.5
 	overlay.Parent = rootFrame
 
-	-- Centered Settings Card
+	-- Centered Settings Card (Responsive across phone, tablet, and desktop)
 	local card = Instance.new("Frame")
 	card.Name = "OptionsCard"
-	card.Size = UDim2.new(0, 480, 0, 360)
+	card.Size = UDim2.new(0.85, 0, 0.82, 0)
 	card.Position = UDim2.new(0.5, 0, 0.5, 0)
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
 	card.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
 	card.Parent = rootFrame
 
+	local cardConstraint = Instance.new("UISizeConstraint")
+	cardConstraint.MinSize = Vector2.new(280, 240)
+	cardConstraint.MaxSize = Vector2.new(460, 310)
+	cardConstraint.Parent = card
+
 	Theme.CreateCorner(card, UDim.new(0, 6))
 	Theme.CreateStroke(card, Constants.THEME.COLOR_PANEL_BORDER, 1)
-	Theme.CreatePadding(card, 28, 28, 32, 32)
+	Theme.CreatePadding(card, 20, 20, 28, 28)
 
 	-- Header: Preheader & Title
 	local headerContainer = Instance.new("Frame")
 	headerContainer.Name = "Header"
-	headerContainer.Size = UDim2.new(1, 0, 0, 56)
+	headerContainer.Size = UDim2.new(1, 0, 0, 52)
 	headerContainer.BackgroundTransparency = 1
 	headerContainer.Parent = card
 
@@ -90,11 +95,11 @@ function OptionsView.Create(
 
 	local title = Instance.new("TextLabel")
 	title.Name = "Title"
-	title.Size = UDim2.new(1, 0, 0, 34)
-	title.Position = UDim2.new(0, 0, 0, 20)
+	title.Size = UDim2.new(1, 0, 0, 32)
+	title.Position = UDim2.new(0, 0, 0, 18)
 	title.BackgroundTransparency = 1
 	title.Font = Constants.THEME.FONT_TITLE
-	title.TextSize = 32
+	title.TextSize = 30
 	title.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Text = "OPTIONS"
@@ -103,13 +108,13 @@ function OptionsView.Create(
 	-- Sliders Container
 	local slidersContainer = Instance.new("Frame")
 	slidersContainer.Name = "SlidersContainer"
-	slidersContainer.Size = UDim2.new(1, 0, 0, 160)
-	slidersContainer.Position = UDim2.new(0, 0, 0, 76)
+	slidersContainer.Size = UDim2.new(1, 0, 0, 140)
+	slidersContainer.Position = UDim2.new(0, 0, 0, 64)
 	slidersContainer.BackgroundTransparency = 1
 	slidersContainer.Parent = card
 
 	local slidersLayout = Instance.new("UIListLayout")
-	slidersLayout.Padding = UDim.new(0, 12)
+	slidersLayout.Padding = UDim.new(0, 10)
 	slidersLayout.Parent = slidersContainer
 
 	-- 1. Music Volume Slider
@@ -145,15 +150,15 @@ function OptionsView.Create(
 	-- Footer Row with Back Button
 	local footerRow = Instance.new("Frame")
 	footerRow.Name = "FooterRow"
-	footerRow.Size = UDim2.new(1, 0, 0, 48)
-	footerRow.Position = UDim2.new(0, 0, 1, -48)
+	footerRow.Size = UDim2.new(1, 0, 0, 44)
+	footerRow.Position = UDim2.new(0, 0, 1, -44)
 	footerRow.BackgroundTransparency = 1
 	footerRow.Parent = card
 
 	local backBtn = Button.Create({
 		Text = "< BACK",
 		Type = "Secondary",
-		Size = UDim2.new(0, 140, 0, 44),
+		Size = UDim2.new(0, 130, 0, 44),
 		OnClick = callbacks.OnBack,
 	})
 	backBtn.Parent = footerRow

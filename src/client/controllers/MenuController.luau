@@ -11,9 +11,28 @@
 print("[MenuController] Module loading...")
 
 local Players = game:GetService("Players")
+local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+-- Helper to safely toggle Roblox core top bar buttons with retry for engine initialization
+local function setCoreGuiEnabled(enabled: boolean)
+	task.spawn(function()
+		local attempts = 0
+		while attempts < 15 do
+			local ok = pcall(function()
+				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, enabled)
+			end)
+			if ok then
+				print(string.format("[MenuController] StarterGui:SetCoreGuiEnabled(All, %s) succeeded.", tostring(enabled)))
+				break
+			end
+			attempts += 1
+			task.wait(0.2)
+		end
+	end)
+end
 
 -- Safe Shared access with timeout
 local Shared = ReplicatedStorage:WaitForChild("Shared", 15)
@@ -246,6 +265,9 @@ function MenuController:OpenMenu()
 	isMenuOpen = true
 	print("[MenuController] *** MENU IS NOW OPEN ***")
 
+	-- Hide Roblox default top bar buttons while menu is open
+	setCoreGuiEnabled(false)
+
 	if mainViewInstance then
 		mainViewInstance:Show()
 	end
@@ -258,6 +280,9 @@ function MenuController:CloseMenu()
 	if not isMenuOpen then return end
 	isMenuOpen = false
 	print("[MenuController] Menu closing.")
+
+	-- Restore Roblox default top bar buttons when menu closes / chapter begins
+	setCoreGuiEnabled(true)
 
 	if mainViewInstance then mainViewInstance:Hide() end
 	if optionsViewInstance then optionsViewInstance:Hide() end
