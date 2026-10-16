@@ -11,7 +11,7 @@
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Shared = ReplicatedStorage:WaitForChild("Shared", 15) or error("[UI] ReplicatedStorage.Shared not found")
 local Constants = require(Shared:WaitForChild("Constants"))
 local Theme = require(script.Parent:WaitForChild("Theme"))
 

@@ -1,34 +1,46 @@
 --!strict
 --[[
 	MenuController.luau
-	Client-side controller managing the Main Menu interface:
-	- Design A left-stacked interface (Title, Tagline, Start, Options, Credits, Exit)
-	- Scripted looping camera drift across Workspace.MenuCameraPath
-	- Looping background music with fade-in / fade-out in SoundService
-	- Options panel with live Music & SFX sliders and SaveService networking
-	- Credits panel with mandatory CC BY-SA 3.0 SCP attribution
-	- Exit confirmation dialog with LocalPlayer:Kick
-	- Responsive UI scaling across Desktop, Tablet, and Mobile
+	Client-side controller managing the Main Menu interface.
+	All service lookups use timeout-guarded WaitForChild so failures are visible.
 --]]
+
+print("[MenuController] Module loading...")
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
+-- Safe Shared access: 15-second timeout so the error is visible
+local Shared = ReplicatedStorage:WaitForChild("Shared", 15)
+if not Shared then
+	error("[MenuController] FATAL: ReplicatedStorage.Shared not found within 15s")
+end
+
 local Constants = require(Shared:WaitForChild("Constants"))
 local Remotes = require(Shared:WaitForChild("Remotes"))
+print("[MenuController] Shared modules required OK.")
 
-local UI = script.Parent.Parent:WaitForChild("ui")
+-- UI sub-modules: script is inside StarterPlayerScripts/controllers;
+-- Parent is StarterPlayerScripts, which also holds the ui folder.
+local StarterPlayerScripts = script.Parent.Parent -- controllers -> StarterPlayerScripts
+local UI = StarterPlayerScripts:WaitForChild("ui", 15)
+if not UI then
+	error("[MenuController] FATAL: ui folder not found in StarterPlayerScripts within 15s. Children: "
+		.. table.concat(table.map and {} or {}, ", "))
+end
+print("[MenuController] ui folder found.")
+
 local Theme = require(UI:WaitForChild("Theme"))
 local MainMenuView = require(UI:WaitForChild("MainMenuView"))
 local OptionsView = require(UI:WaitForChild("OptionsView"))
 local CreditsView = require(UI:WaitForChild("CreditsView"))
 local Dialog = require(UI:WaitForChild("Dialog"))
+print("[MenuController] UI modules required OK.")
 
 local player = Players.LocalPlayer
-local camera = workspace.CurrentCamera or workspace:WaitForChild("Camera") :: Camera
+local camera = workspace.CurrentCamera
 
 local MenuController = {}
 MenuController.__index = MenuController
@@ -36,124 +48,134 @@ MenuController.__index = MenuController
 local isMenuOpen = false
 local isDrifting = false
 local currentActiveCameraTween: Tween? = nil
-
--- View references
 local mainViewInstance: any = nil
 local optionsViewInstance: any = nil
 local creditsViewInstance: any = nil
 local menuGui: ScreenGui? = nil
 local cameraTypeConn: RBXScriptConnection? = nil
 local characterAddedConn: RBXScriptConnection? = nil
-
--- Audio state
 local menuSound: Sound? = nil
 local currentMusicVolume = Constants.DEFAULT_SETTINGS.MusicVolume
 local currentSfxVolume = Constants.DEFAULT_SETTINGS.SfxVolume
 
---[[
-	Ensures the MenuMusic Sound instance exists under SoundService and configures it.
---]]
+print("[MenuController] Module loaded successfully.")
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Private helpers
+-- ─────────────────────────────────────────────────────────────────────────────
+
 local function setupMenuMusic(): Sound
-	local sound = SoundService:FindFirstChild("MenuMusic") :: Sound?
-	if not sound then
-		sound = Instance.new("Sound")
-		sound.Name = "MenuMusic"
-		sound.SoundId = Constants.AUDIO.MENU_MUSIC_ID
-		sound.Looped = true
-		sound.Volume = 0
-		sound.Parent = SoundService
+	local existing = SoundService:FindFirstChild("MenuMusic")
+	if existing and existing:IsA("Sound") then
+		return existing :: Sound
 	end
+	local sound = Instance.new("Sound")
+	sound.Name = "MenuMusic"
+	sound.SoundId = Constants.AUDIO.MENU_MUSIC_ID
+	sound.Looped = true
+	sound.Volume = 0
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.Parent = SoundService
 	return sound
 end
 
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Lifecycle
+-- ─────────────────────────────────────────────────────────────────────────────
+
 function MenuController:Init()
-	print("[MenuController] Initializing MenuController...")
+	print("[MenuController] Init() called.")
 	menuSound = setupMenuMusic()
 
-	-- Fetch saved player settings from server (with graceful fallback)
+	-- Fetch saved settings from server in background (non-blocking)
 	task.spawn(function()
-		local success, savedSettings = pcall(function()
-			local getSettingsFunc = Remotes.GetRemoteFunction(Constants.REMOTES.GET_SETTINGS)
-			return getSettingsFunc:InvokeServer()
+		local ok, result = pcall(function()
+			local fn = Remotes.GetRemoteFunction(Constants.REMOTES.GET_SETTINGS)
+			return fn:InvokeServer()
 		end)
-		if success and typeof(savedSettings) == "table" then
-			currentMusicVolume = savedSettings.MusicVolume or currentMusicVolume
-			currentSfxVolume = savedSettings.SfxVolume or currentSfxVolume
-			print(string.format("[MenuController] Loaded settings: Music=%.2f, SFX=%.2f", currentMusicVolume, currentSfxVolume))
+		if ok and typeof(result) == "table" then
+			currentMusicVolume = result.MusicVolume or currentMusicVolume
+			currentSfxVolume = result.SfxVolume or currentSfxVolume
+			print(string.format("[MenuController] Settings loaded: Music=%.2f SFX=%.2f", currentMusicVolume, currentSfxVolume))
 		else
-			print("[MenuController] Using default audio settings.")
+			print("[MenuController] Using default settings (server fetch failed or no data yet).")
 		end
 	end)
 end
 
 function MenuController:Start()
-	print("[MenuController] Starting MenuController...")
-	
-	-- Obtain or wait for the synced MenuGui inside PlayerGui
-	local playerGui = player:WaitForChild("PlayerGui")
-	menuGui = playerGui:WaitForChild("MenuGui", 10) :: ScreenGui?
-	
-	if not menuGui then
-		-- Fallback creation if not replicated yet
-		menuGui = Instance.new("ScreenGui")
-		menuGui.Name = "MenuGui"
-		menuGui.ResetOnSpawn = false
-		menuGui.IgnoreGuiInset = true
-		menuGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-		menuGui.Parent = playerGui
+	print("[MenuController] Start() called.")
+
+	-- PlayerGui is always accessible on the LocalPlayer immediately
+	local playerGui = player:WaitForChild("PlayerGui", 10)
+	if not playerGui then
+		warn("[MenuController] PlayerGui not found! Cannot build UI.")
+		return
+	end
+	print("[MenuController] PlayerGui found.")
+
+	-- MenuGui is replicated from StarterGui -> PlayerGui when the player joins.
+	-- We try to find it first; if it hasn't replicated yet, create it ourselves.
+	local existingGui = playerGui:FindFirstChild("MenuGui")
+	if existingGui and existingGui:IsA("ScreenGui") then
+		menuGui = existingGui :: ScreenGui
+		print("[MenuController] Found existing MenuGui in PlayerGui.")
+	else
+		-- Create it directly – this is the guaranteed path
+		print("[MenuController] Creating MenuGui in PlayerGui directly.")
+		local newGui = Instance.new("ScreenGui")
+		newGui.Name = "MenuGui"
+		newGui.ResetOnSpawn = false
+		newGui.IgnoreGuiInset = true
+		newGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		newGui.DisplayOrder = 10
+		newGui.Parent = playerGui
+		menuGui = newGui
 	end
 
-	-- Add responsive UIScale constraint for automatic device resolution scaling
-	local uiScale = menuGui:FindFirstChild("MenuUIScale") :: UIScale?
-	if not uiScale then
-		uiScale = Instance.new("UIScale")
-		uiScale.Name = "MenuUIScale"
-		uiScale.Scale = 1.0
-		uiScale.Parent = menuGui
-	end
-
+	print("[MenuController] Building UI...")
 	self:BuildUI(menuGui)
+
+	print("[MenuController] Opening menu...")
 	self:OpenMenu()
+
+	print("[MenuController] Start() complete - menu should be visible.")
 end
 
---[[
-	Constructs the Main Menu, Options, and Credits UI views.
---]]
+-- ─────────────────────────────────────────────────────────────────────────────
+-- UI Construction
+-- ─────────────────────────────────────────────────────────────────────────────
+
 function MenuController:BuildUI(gui: ScreenGui)
-	local controllers = script.Parent
+	local controllers = script.Parent -- controllers folder
 	local ChapterSelectController = require(controllers:WaitForChild("ChapterSelectController"))
 
-	-- 1. Main Menu View
 	mainViewInstance = MainMenuView.Create(gui, {
 		OnStart = function()
-			print("[MenuController] Start button clicked -> Opening Chapter Select.")
+			print("[MenuController] START pressed -> Chapter Select stub.")
 			self:CloseMenu()
 			ChapterSelectController:OpenChapterSelect()
 		end,
 		OnOptions = function()
-			if mainViewInstance and optionsViewInstance then
-				mainViewInstance:Hide()
-				optionsViewInstance:Show()
-			end
+			print("[MenuController] OPTIONS pressed.")
+			if mainViewInstance then mainViewInstance:Hide() end
+			if optionsViewInstance then optionsViewInstance:Show() end
 		end,
 		OnCredits = function()
-			if mainViewInstance and creditsViewInstance then
-				mainViewInstance:Hide()
-				creditsViewInstance:Show()
-			end
+			print("[MenuController] CREDITS pressed.")
+			if mainViewInstance then mainViewInstance:Hide() end
+			if creditsViewInstance then creditsViewInstance:Show() end
 		end,
 		OnExit = function()
+			print("[MenuController] EXIT pressed.")
 			self:PromptExit()
 		end,
 	})
 
-	-- 2. Options View
 	optionsViewInstance = OptionsView.Create(gui, currentMusicVolume, currentSfxVolume, {
 		OnBack = function()
-			if optionsViewInstance and mainViewInstance then
-				optionsViewInstance:Hide()
-				mainViewInstance:Show()
-			end
+			if optionsViewInstance then optionsViewInstance:Hide() end
+			if mainViewInstance then mainViewInstance:Show() end
 		end,
 		OnMusicVolumeChanged = function(volume: number)
 			currentMusicVolume = volume
@@ -167,36 +189,31 @@ function MenuController:BuildUI(gui: ScreenGui)
 		OnSettingsCommitted = function(musicVol: number, sfxVol: number)
 			currentMusicVolume = musicVol
 			currentSfxVolume = sfxVol
-			-- Fire RemoteEvent to SaveService on the server
 			pcall(function()
-				local updateEvent = Remotes.GetRemoteEvent(Constants.REMOTES.UPDATE_SETTINGS)
-				updateEvent:FireServer({
-					MusicVolume = musicVol,
-					SfxVolume = sfxVol,
-					MasterVolume = 1.0,
-				})
+				local ev = Remotes.GetRemoteEvent(Constants.REMOTES.UPDATE_SETTINGS)
+				ev:FireServer({ MusicVolume = musicVol, SfxVolume = sfxVol, MasterVolume = 1.0 })
 			end)
 		end,
 	})
 
-	-- 3. Credits View
 	creditsViewInstance = CreditsView.Create(gui, {
 		OnBack = function()
-			if creditsViewInstance and mainViewInstance then
-				creditsViewInstance:Hide()
-				mainViewInstance:Show()
-			end
+			if creditsViewInstance then creditsViewInstance:Hide() end
+			if mainViewInstance then mainViewInstance:Show() end
 		end,
 	})
+
+	print("[MenuController] BuildUI() complete.")
 end
 
---[[
-	Opens the main menu, fades in music, and begins camera drift.
---]]
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Menu Open / Close
+-- ─────────────────────────────────────────────────────────────────────────────
+
 function MenuController:OpenMenu()
 	if isMenuOpen then return end
 	isMenuOpen = true
-	print("[MenuController] Main menu opened.")
+	print("[MenuController] *** MENU IS NOW OPEN ***")
 
 	if mainViewInstance then
 		mainViewInstance:Show()
@@ -206,65 +223,60 @@ function MenuController:OpenMenu()
 	self:StartCameraPan()
 end
 
---[[
-	Closes the main menu, fades out music, and restores standard camera.
---]]
 function MenuController:CloseMenu()
 	if not isMenuOpen then return end
 	isMenuOpen = false
-	print("[MenuController] Main menu closed.")
+	print("[MenuController] Menu closing.")
 
-	if mainViewInstance then
-		mainViewInstance:Hide()
-	end
-	if optionsViewInstance then
-		optionsViewInstance:Hide()
-	end
-	if creditsViewInstance then
-		creditsViewInstance:Hide()
-	end
+	if mainViewInstance then mainViewInstance:Hide() end
+	if optionsViewInstance then optionsViewInstance:Hide() end
+	if creditsViewInstance then creditsViewInstance:Hide() end
 
 	self:FadeMusic(false)
 	self:StopCameraPan()
 end
 
---[[
-	Smoothly fades menu background music in or out.
---]]
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Audio
+-- ─────────────────────────────────────────────────────────────────────────────
+
 function MenuController:FadeMusic(fadeIn: boolean)
 	if not menuSound then return end
 
-	local targetVolume = fadeIn and (currentMusicVolume * Constants.AUDIO.DEFAULT_MUSIC_VOLUME) or 0
+	local targetVol = fadeIn and (currentMusicVolume * Constants.AUDIO.DEFAULT_MUSIC_VOLUME) or 0
 	if fadeIn then
 		if not menuSound.IsPlaying then
 			menuSound.Volume = 0
 			menuSound:Play()
 		end
-		Theme.Tween(menuSound, { Volume = targetVolume }, Constants.AUDIO.MUSIC_FADE_DURATION)
+		Theme.Tween(menuSound, { Volume = targetVol }, Constants.AUDIO.MUSIC_FADE_DURATION)
 	else
-		local tween = Theme.Tween(menuSound, { Volume = 0 }, Constants.AUDIO.MUSIC_FADE_DURATION)
-		tween.Completed:Connect(function()
-			if not isMenuOpen and menuSound then
-				menuSound:Stop()
-			end
+		local t = Theme.Tween(menuSound, { Volume = 0 }, Constants.AUDIO.MUSIC_FADE_DURATION)
+		t.Completed:Connect(function()
+			if not isMenuOpen then menuSound:Stop() end
 		end)
 	end
 end
 
---[[
-	Scripted cinematic camera drift looping across Workspace.MenuCameraPath waypoints.
-	Gracefully falls back to a fixed camera angle if the folder is missing or invalid.
---]]
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Camera Pan
+-- ─────────────────────────────────────────────────────────────────────────────
+
 function MenuController:StartCameraPan()
 	if isDrifting then return end
 	isDrifting = true
 
-	camera.CameraType = Enum.CameraType.Scriptable
+	-- Refresh camera reference in case it was replaced
+	camera = workspace.CurrentCamera
 
-	-- Lock camera to Scriptable while menu is active so Roblox's default character spawn logic cannot override it
+	camera.CameraType = Enum.CameraType.Scriptable
+	print("[MenuController] Camera set to Scriptable.")
+
+	-- Keep camera locked to Scriptable while menu is active
 	if not cameraTypeConn then
 		cameraTypeConn = camera:GetPropertyChangedSignal("CameraType"):Connect(function()
 			if isDrifting and camera.CameraType ~= Enum.CameraType.Scriptable then
+				print("[MenuController] Resetting camera to Scriptable (was overridden).")
 				camera.CameraType = Enum.CameraType.Scriptable
 			end
 		end)
@@ -280,104 +292,69 @@ function MenuController:StartCameraPan()
 		end)
 	end
 
-	local cameraPathFolder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME) :: Folder?
-	if not cameraPathFolder then
-		warn(string.format("[MenuController] Workspace.%s not found. Using fixed fallback camera.", Constants.CAMERA.PATH_FOLDER_NAME))
+	local pathFolder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME)
+	if not pathFolder then
+		warn(string.format("[MenuController] Workspace.%s missing – using fallback CFrame.", Constants.CAMERA.PATH_FOLDER_NAME))
 		camera.CFrame = Constants.CAMERA.FALLBACK_CFRAME
 		return
 	end
 
-	-- Collect and sort waypoints by name (Point1, Point2, Point3...)
 	local waypoints: { BasePart } = {}
-	for _, child in ipairs(cameraPathFolder:GetChildren()) do
-		if child:IsA("BasePart") then
-			table.insert(waypoints, child)
-		end
+	for _, child in ipairs(pathFolder:GetChildren()) do
+		if child:IsA("BasePart") then table.insert(waypoints, child) end
 	end
 
-	table.sort(waypoints, function(a: BasePart, b: BasePart)
-		local numA = tonumber(string.match(a.Name, "%d+")) or 0
-		local numB = tonumber(string.match(b.Name, "%d+")) or 0
-		return numA < numB
+	table.sort(waypoints, function(a, b)
+		return (tonumber(string.match(a.Name, "%d+")) or 0) < (tonumber(string.match(b.Name, "%d+")) or 0)
 	end)
 
 	if #waypoints < 2 then
-		warn("[MenuController] Insufficient waypoints in MenuCameraPath (need at least 2). Using fixed camera.")
-		if #waypoints == 1 then
-			camera.CFrame = waypoints[1].CFrame
-		else
-			camera.CFrame = Constants.CAMERA.FALLBACK_CFRAME
-		end
+		warn("[MenuController] Not enough waypoints – using fallback CFrame.")
+		camera.CFrame = (#waypoints == 1 and waypoints[1].CFrame) or Constants.CAMERA.FALLBACK_CFRAME
 		return
 	end
 
-	-- Position camera initially at the first waypoint
 	camera.CFrame = waypoints[1].CFrame
-
-	-- Recursive looping tween between sorted waypoints
 	local currentIndex = 1
-	local function driftToNextPoint()
+
+	local function driftToNext()
 		if not isDrifting then return end
-
 		currentIndex = (currentIndex % #waypoints) + 1
-		local targetPoint = waypoints[currentIndex]
-
-		local tweenInfo = TweenInfo.new(
-			Constants.CAMERA.DRIFT_WAYPOINT_TIME,
-			Enum.EasingStyle.Sine,
-			Enum.EasingDirection.InOut
-		)
-
-		currentActiveCameraTween = TweenService:Create(camera, tweenInfo, {
-			CFrame = targetPoint.CFrame
-		})
-
-		currentActiveCameraTween.Completed:Connect(function(playbackState: Enum.PlaybackState)
-			if playbackState == Enum.PlaybackState.Completed and isDrifting then
-				driftToNextPoint()
-			end
+		local target = waypoints[currentIndex]
+		local info = TweenInfo.new(Constants.CAMERA.DRIFT_WAYPOINT_TIME, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+		currentActiveCameraTween = TweenService:Create(camera, info, { CFrame = target.CFrame })
+		currentActiveCameraTween.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed and isDrifting then driftToNext() end
 		end)
-
 		currentActiveCameraTween:Play()
 	end
 
-	driftToNextPoint()
-	print("[MenuController] Background camera pan active and drifting.")
+	driftToNext()
+	print("[MenuController] Camera drift started.")
 end
 
---[[
-	Cancels active camera drift and restores default character camera.
---]]
 function MenuController:StopCameraPan()
 	isDrifting = false
 	if currentActiveCameraTween then
 		currentActiveCameraTween:Cancel()
 		currentActiveCameraTween = nil
 	end
-
-	if cameraTypeConn then
-		cameraTypeConn:Disconnect()
-		cameraTypeConn = nil
-	end
-	if characterAddedConn then
-		characterAddedConn:Disconnect()
-		characterAddedConn = nil
-	end
+	if cameraTypeConn then cameraTypeConn:Disconnect(); cameraTypeConn = nil end
+	if characterAddedConn then characterAddedConn:Disconnect(); characterAddedConn = nil end
 
 	camera.CameraType = Enum.CameraType.Custom
-	local character = player.Character
-	if character then
-		local humanoid = character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			camera.CameraSubject = humanoid
-		end
+	local char = player.Character
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then camera.CameraSubject = hum end
 	end
-	print("[MenuController] Restored camera to default player control.")
+	print("[MenuController] Camera restored to Custom.")
 end
 
---[[
-	Displays the Leave Game confirmation prompt.
---]]
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Exit Dialog
+-- ─────────────────────────────────────────────────────────────────────────────
+
 function MenuController:PromptExit()
 	if menuGui then
 		Dialog.ShowExitConfirm(menuGui)
