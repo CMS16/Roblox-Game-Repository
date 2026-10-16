@@ -186,3 +186,4 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 end
 
 return table.freeze(MainMenuView)
+

@@ -64,3 +64,4 @@ function Theme.Tween(instance: Instance, properties: { [string]: any }, duration
 end
 
 return table.freeze(Theme)
+

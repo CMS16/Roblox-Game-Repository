@@ -42,6 +42,8 @@ local mainViewInstance: any = nil
 local optionsViewInstance: any = nil
 local creditsViewInstance: any = nil
 local menuGui: ScreenGui? = nil
+local cameraTypeConn: RBXScriptConnection? = nil
+local characterAddedConn: RBXScriptConnection? = nil
 
 -- Audio state
 local menuSound: Sound? = nil
@@ -259,6 +261,25 @@ function MenuController:StartCameraPan()
 
 	camera.CameraType = Enum.CameraType.Scriptable
 
+	-- Lock camera to Scriptable while menu is active so Roblox's default character spawn logic cannot override it
+	if not cameraTypeConn then
+		cameraTypeConn = camera:GetPropertyChangedSignal("CameraType"):Connect(function()
+			if isDrifting and camera.CameraType ~= Enum.CameraType.Scriptable then
+				camera.CameraType = Enum.CameraType.Scriptable
+			end
+		end)
+	end
+
+	if not characterAddedConn then
+		characterAddedConn = player.CharacterAdded:Connect(function()
+			if isDrifting then
+				task.defer(function()
+					camera.CameraType = Enum.CameraType.Scriptable
+				end)
+			end
+		end)
+	end
+
 	local cameraPathFolder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME) :: Folder?
 	if not cameraPathFolder then
 		warn(string.format("[MenuController] Workspace.%s not found. Using fixed fallback camera.", Constants.CAMERA.PATH_FOLDER_NAME))
@@ -332,6 +353,15 @@ function MenuController:StopCameraPan()
 	if currentActiveCameraTween then
 		currentActiveCameraTween:Cancel()
 		currentActiveCameraTween = nil
+	end
+
+	if cameraTypeConn then
+		cameraTypeConn:Disconnect()
+		cameraTypeConn = nil
+	end
+	if characterAddedConn then
+		characterAddedConn:Disconnect()
+		characterAddedConn = nil
 	end
 
 	camera.CameraType = Enum.CameraType.Custom

@@ -131,3 +131,4 @@ function Dialog.ShowExitConfirm(parentScreenGui: ScreenGui)
 end
 
 return table.freeze(Dialog)
+

@@ -210,3 +210,4 @@ function CreditsView.Create(parentGui: ScreenGui, callbacks: CreditsViewCallback
 end
 
 return table.freeze(CreditsView)
+

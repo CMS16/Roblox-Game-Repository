@@ -160,3 +160,4 @@ function Slider.Create(config: SliderConfig): Frame
 end
 
 return table.freeze(Slider)
+
