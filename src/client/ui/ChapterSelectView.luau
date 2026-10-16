@@ -33,7 +33,7 @@ export type ChapterSelectCallbacks = {
 }
 
 export type ChapterSelectViewInstance = {
-	Frame: CanvasGroup,
+	Frame: Frame,
 	Show: (self: ChapterSelectViewInstance) -> (),
 	Hide: (self: ChapterSelectViewInstance) -> (),
 	PrepareForShow: (self: ChapterSelectViewInstance) -> (),
@@ -45,13 +45,12 @@ export type ChapterSelectViewInstance = {
 function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelectCallbacks): ChapterSelectViewInstance
 	local allChapters = ChapterData.GetAllChapters()
 
-	-- Root Container CanvasGroup (Full screen unit fade)
-	local rootFrame = Instance.new("CanvasGroup")
+	-- Root Container Frame (Full screen plain frame to preserve razor-sharp text and assets)
+	local rootFrame = Instance.new("Frame")
 	rootFrame.Name = "ChapterSelectFrame"
 	rootFrame.Size = UDim2.fromScale(1, 1)
 	rootFrame.Position = UDim2.fromScale(0, 0)
 	rootFrame.BackgroundTransparency = 1
-	rootFrame.GroupTransparency = 1
 	rootFrame.BorderSizePixel = 0
 	rootFrame.Visible = false
 	rootFrame.ZIndex = 20
@@ -860,14 +859,12 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	function selfObj:Show()
 		rootFrame.Visible = true
 		rootFrame.Position = UDim2.new(0, 0, 0, 0)
-		rootFrame.GroupTransparency = 0
 		prepareForShow()
 	end
 
 	function selfObj:Hide()
 		resetPlayButton()
 		rootFrame.Visible = false
-		rootFrame.GroupTransparency = 1
 	end
 
 	function selfObj:SelectChapter(chapterId: number)

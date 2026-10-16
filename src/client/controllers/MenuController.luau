@@ -104,7 +104,9 @@ local TRANSITION_TWEEN_INFO = TweenInfo.new(
 local isTransitioning = false
 local isChapterSelectOpen = false
 local currentTransitionSessionId = 0
-local activeScreenTweens: { [Instance]: Tween } = {}
+local activeScreenTweens: { [Instance]: { Tween } } = {}
+local screenDescendantsList: { [GuiObject]: { Instance } } = {}
+local instancePropCache: { [Instance]: { [string]: number } } = {}
 local inputBeganConn: RBXScriptConnection? = nil
 local openChapterSelect: () -> ()
 local returnToMainMenu: () -> ()
@@ -253,31 +255,179 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 
 local function cancelScreenTween(target: Instance)
-	local tw = activeScreenTweens[target]
-	if tw then
-		tw:Cancel()
+	local tweenList = activeScreenTweens[target]
+	if tweenList then
+		for _, tw in ipairs(tweenList) do
+			tw:Cancel()
+		end
 		activeScreenTweens[target] = nil
 	end
 end
 
 --[[
+	Walks root:GetDescendants() once on first use and caches each GuiObject's
+	original BackgroundTransparency, TextTransparency, TextStrokeTransparency,
+	ImageTransparency, and each UIStroke.Transparency.
+	- Stored in instancePropCache keyed by instance.
+	- Skips elements that are already fully transparent (== 1).
+	- Does not tween ScrollingFrame scrollbars separately.
+--]]
+local function getOrBuildScreenCache(root: GuiObject): { Instance }
+	local list = screenDescendantsList[root]
+	if list then
+		return list
+	end
+
+	list = {}
+	local allInstances = root:GetDescendants()
+	table.insert(allInstances, root)
+
+	for _, inst in ipairs(allInstances) do
+		local props: { [string]: number } = {}
+
+		if inst:IsA("UIStroke") then
+			if inst.Transparency < 1 then
+				props["Transparency"] = inst.Transparency
+			end
+		elseif inst:IsA("GuiObject") then
+			-- Background transparency (skip if already fully transparent)
+			if inst.BackgroundTransparency < 1 then
+				props["BackgroundTransparency"] = inst.BackgroundTransparency
+			end
+
+			-- Text elements
+			if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+				if inst.TextTransparency < 1 then
+					props["TextTransparency"] = inst.TextTransparency
+				end
+				if inst.TextStrokeTransparency < 1 then
+					props["TextStrokeTransparency"] = inst.TextStrokeTransparency
+				end
+			end
+
+			-- Image elements (skip ScrollingFrame scrollbars separately)
+			if (inst:IsA("ImageLabel") or inst:IsA("ImageButton")) and not inst:IsA("ScrollingFrame") then
+				if inst.ImageTransparency < 1 then
+					props["ImageTransparency"] = inst.ImageTransparency
+				end
+			end
+		end
+
+		if next(props) ~= nil then
+			instancePropCache[inst] = props
+			table.insert(list, inst)
+		end
+	end
+
+	screenDescendantsList[root] = list
+	return list
+end
+
+--[[
+	Restores cached original values exactly so nothing is left slightly transparent.
+--]]
+local function restoreOriginalTransparencies(root: GuiObject)
+	local list = getOrBuildScreenCache(root)
+	for _, inst in ipairs(list) do
+		local props = instancePropCache[inst]
+		if props then
+			for propName, origVal in pairs(props) do
+				(inst :: any)[propName] = origVal
+			end
+		end
+	end
+end
+
+--[[
+	Sets all cached properties on root's descendants to an interpolated alpha immediately.
+	alpha = 0: restored to original resting values
+	alpha = 1: fully transparent
+--]]
+local function setScreenAlpha(root: GuiObject, alpha: number)
+	local list = getOrBuildScreenCache(root)
+	for _, inst in ipairs(list) do
+		local props = instancePropCache[inst]
+		if props then
+			for propName, origVal in pairs(props) do
+				if alpha <= 0 then
+					(inst :: any)[propName] = origVal
+				elseif alpha >= 1 then
+					(inst :: any)[propName] = 1
+				else
+					(inst :: any)[propName] = origVal + (1 - origVal) * alpha
+				end
+			end
+		end
+	end
+end
+
+--[[
+	Tweens each cached property from its original value toward 1, scaled by
+	targetAlpha (0 = fully faded in / original values, 1 = fully faded out / transparent).
+	Keeps every tween in activeScreenTweens[root] so cancelScreenTween() can cancel them all.
+--]]
+local function fadeScreen(root: GuiObject, targetAlpha: number, tweenInfo: TweenInfo): Tween?
+	local list = getOrBuildScreenCache(root)
+	local tweenList = activeScreenTweens[root]
+	if not tweenList then
+		tweenList = {}
+		activeScreenTweens[root] = tweenList
+	end
+
+	local firstTween: Tween? = nil
+
+	for _, inst in ipairs(list) do
+		local props = instancePropCache[inst]
+		if props then
+			local goals: { [string]: any } = {}
+			for propName, origVal in pairs(props) do
+				local targetVal = if targetAlpha <= 0 then origVal else (origVal + (1 - origVal) * targetAlpha)
+				goals[propName] = targetVal
+			end
+
+			local tw = TweenService:Create(inst, tweenInfo, goals)
+			table.insert(tweenList, tw)
+			tw:Play()
+
+			if not firstTween then
+				firstTween = tw
+			end
+		end
+	end
+
+	if firstTween then
+		firstTween.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed and targetAlpha <= 0 then
+				restoreOriginalTransparencies(root)
+			end
+		end)
+	else
+		if targetAlpha <= 0 then
+			restoreOriginalTransparencies(root)
+		end
+	end
+
+	return firstTween
+end
+
+--[[
 	Shared screen transition function for START and BACK.
-	Animates outgoing and incoming CanvasGroups concurrently with overlap.
+	Animates outgoing and incoming Frames concurrently with overlap.
 	- Direction "forward" (START: Main Menu -> Chapter Select):
-	    Outgoing slides 0 -> -24px, GroupTransparency 0 -> 1.
-	    Incoming slides +24px -> 0, GroupTransparency 1 -> 0.
+	    Outgoing slides 0 -> -24px, fades out (targetAlpha = 1).
+	    Incoming slides +24px -> 0, fades in (targetAlpha = 0).
 	- Direction "backward" (BACK: Chapter Select -> Main Menu):
-	    Outgoing slides 0 -> +24px, GroupTransparency 0 -> 1.
-	    Incoming slides -24px -> 0, GroupTransparency 1 -> 0.
+	    Outgoing slides 0 -> +24px, fades out (targetAlpha = 1).
+	    Incoming slides -24px -> 0, fades in (targetAlpha = 0).
 	- BACK is the exact mirror of START.
 	- Duration: 0.35s with Enum.EasingStyle.Quint and Enum.EasingDirection.Out.
-	- Outgoing screen is kept visible until its tween's Completed event fires.
+	- Outgoing screen is kept visible until its tweens complete.
 	- Lock (isTransitioning) prevents re-entrance and logs warnings when locked.
 	- Cancels any running tween on a screen before starting a new one.
 --]]
 local function transitionScreens(
-	outgoingGroup: CanvasGroup,
-	incomingGroup: CanvasGroup,
+	outgoingRoot: GuiObject,
+	incomingRoot: GuiObject,
 	direction: "forward" | "backward",
 	onStarted: (() -> ())?,
 	onCompleted: (() -> ())?
@@ -292,38 +442,45 @@ local function transitionScreens(
 	local sessionId = currentTransitionSessionId
 
 	-- Cancel any tween still running on either screen
-	cancelScreenTween(outgoingGroup)
-	cancelScreenTween(incomingGroup)
+	cancelScreenTween(outgoingRoot)
+	cancelScreenTween(incomingRoot)
 
 	local sign = if direction == "forward" then 1 else -1
 	local outgoingEndOffset = -sign * SLIDE_OFFSET_PX
 	local incomingStartOffset = sign * SLIDE_OFFSET_PX
 
-	-- Setup incoming screen (visible but transparent at initial offset)
-	incomingGroup.Visible = true
-	incomingGroup.GroupTransparency = 1
-	incomingGroup.Position = UDim2.new(0, incomingStartOffset, 0, 0)
+	-- Initialize active tween list for both screens
+	activeScreenTweens[outgoingRoot] = {}
+	activeScreenTweens[incomingRoot] = {}
 
-	-- Ensure outgoing screen starts at resting position and visible
-	outgoingGroup.Visible = true
-	outgoingGroup.GroupTransparency = 0
-	outgoingGroup.Position = UDim2.new(0, 0, 0, 0)
+	-- Setup incoming screen: position at start offset, alpha = 1 (fully faded out), visible
+	incomingRoot.Position = UDim2.new(0, incomingStartOffset, 0, 0)
+	setScreenAlpha(incomingRoot, 1)
+	incomingRoot.Visible = true
+
+	-- Ensure outgoing screen starts at resting position, alpha = 0 (visible), visible
+	outgoingRoot.Position = UDim2.new(0, 0, 0, 0)
+	setScreenAlpha(outgoingRoot, 0)
+	outgoingRoot.Visible = true
 
 	if onStarted then
 		onStarted()
 	end
 
-	local outgoingTween = TweenService:Create(outgoingGroup, TRANSITION_TWEEN_INFO, {
+	-- 1. Position tweens
+	local outgoingPosTween = TweenService:Create(outgoingRoot, TRANSITION_TWEEN_INFO, {
 		Position = UDim2.new(0, outgoingEndOffset, 0, 0),
-		GroupTransparency = 1,
 	})
-	activeScreenTweens[outgoingGroup] = outgoingTween
+	table.insert(activeScreenTweens[outgoingRoot], outgoingPosTween)
 
-	local incomingTween = TweenService:Create(incomingGroup, TRANSITION_TWEEN_INFO, {
+	local incomingPosTween = TweenService:Create(incomingRoot, TRANSITION_TWEEN_INFO, {
 		Position = UDim2.new(0, 0, 0, 0),
-		GroupTransparency = 0,
 	})
-	activeScreenTweens[incomingGroup] = incomingTween
+	table.insert(activeScreenTweens[incomingRoot], incomingPosTween)
+
+	-- 2. Per-element transparency tweens via fadeScreen
+	fadeScreen(outgoingRoot, 1, TRANSITION_TWEEN_INFO)
+	fadeScreen(incomingRoot, 0, TRANSITION_TWEEN_INFO)
 
 	local completedCount = 0
 	local function checkDone()
@@ -337,32 +494,34 @@ local function transitionScreens(
 		end
 	end
 
-	outgoingTween.Completed:Connect(function(state)
+	outgoingPosTween.Completed:Connect(function(state)
 		if currentTransitionSessionId == sessionId then
 			if state == Enum.PlaybackState.Completed then
-				outgoingGroup.Visible = false
+				outgoingRoot.Visible = false
 			end
-			activeScreenTweens[outgoingGroup] = nil
 			checkDone()
 		end
 	end)
 
-	incomingTween.Completed:Connect(function()
+	incomingPosTween.Completed:Connect(function(state)
 		if currentTransitionSessionId == sessionId then
-			activeScreenTweens[incomingGroup] = nil
+			if state == Enum.PlaybackState.Completed then
+				restoreOriginalTransparencies(incomingRoot)
+			end
 			checkDone()
 		end
 	end)
 
-	outgoingTween:Play()
-	incomingTween:Play()
+	outgoingPosTween:Play()
+	incomingPosTween:Play()
 
 	-- Safety timeout fallback in case of unexpected thread interruption
 	task.delay(TRANSITION_DURATION + 0.15, function()
 		if currentTransitionSessionId == sessionId and isTransitioning then
 			warn("[MenuController] Transition safety timeout triggered; clearing lock.")
 			isTransitioning = false
-			outgoingGroup.Visible = false
+			outgoingRoot.Visible = false
+			restoreOriginalTransparencies(incomingRoot)
 			if onCompleted then
 				onCompleted()
 			end
@@ -468,7 +627,10 @@ function MenuController:BuildUI(gui: ScreenGui)
 	optionsViewInstance = OptionsView.Create(gui, currentMusicVolume, currentSfxVolume, {
 		OnBack = function()
 			if optionsViewInstance then optionsViewInstance:Hide() end
-			if mainViewInstance then mainViewInstance:Show() end
+			if mainViewInstance then
+				restoreOriginalTransparencies(mainViewInstance.Frame)
+				mainViewInstance:Show()
+			end
 		end,
 		OnMusicVolumeChanged = function(volume: number)
 			currentMusicVolume = volume
@@ -492,7 +654,10 @@ function MenuController:BuildUI(gui: ScreenGui)
 	creditsViewInstance = CreditsView.Create(gui, {
 		OnBack = function()
 			if creditsViewInstance then creditsViewInstance:Hide() end
-			if mainViewInstance then mainViewInstance:Show() end
+			if mainViewInstance then
+				restoreOriginalTransparencies(mainViewInstance.Frame)
+				mainViewInstance:Show()
+			end
 		end,
 	})
 
@@ -515,6 +680,7 @@ function MenuController:OpenMenu()
 
 	if mainViewInstance then
 		cancelScreenTween(mainViewInstance.Frame)
+		restoreOriginalTransparencies(mainViewInstance.Frame)
 		mainViewInstance:Show()
 	end
 	if chapterSelectViewInstance then

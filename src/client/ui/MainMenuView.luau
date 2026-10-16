@@ -26,20 +26,19 @@ export type MainMenuViewCallbacks = {
 }
 
 export type MainMenuViewInstance = {
-	Frame: CanvasGroup,
+	Frame: Frame,
 	Show: (self: MainMenuViewInstance) -> (),
 	Hide: (self: MainMenuViewInstance) -> (),
 	Destroy: (self: MainMenuViewInstance) -> (),
 }
 
 function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallbacks): MainMenuViewInstance
-	-- Main Container CanvasGroup (Full screen unit fade)
-	local frame = Instance.new("CanvasGroup")
+	-- Main Container Frame (Full screen plain frame to preserve razor-sharp text and assets)
+	local frame = Instance.new("Frame")
 	frame.Name = "MainMenuFrame"
 	frame.Size = UDim2.fromScale(1, 1)
 	frame.Position = UDim2.fromScale(0, 0)
 	frame.BackgroundTransparency = 1
-	frame.GroupTransparency = 0
 	frame.BorderSizePixel = 0
 	frame.Visible = true
 	frame.ZIndex = 10
@@ -312,12 +311,10 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 	function selfObj:Show()
 		frame.Visible = true
 		frame.Position = UDim2.new(0, 0, 0, 0)
-		frame.GroupTransparency = 0
 	end
 
 	function selfObj:Hide()
 		frame.Visible = false
-		frame.GroupTransparency = 1
 	end
 
 	function selfObj:Destroy()
