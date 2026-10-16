@@ -379,7 +379,12 @@ function ChapterSelectController:SelectChapter(chapterId: number)
 	isRequestingPlay = true
 	print(string.format("[ChapterSelectController] State change: Requesting play for Chapter %d...", chapterId))
 
-	task.spawn(function()
+		local MenuController = require(script.Parent:WaitForChild("MenuController"))
+
+		-- (1) Screen fades to black over 0.5s
+		MenuController:FadeToBlack(0.5)
+
+		-- (2) While fully black, server loads the map and character
 		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
 		if not remotesFolder then
 			local reason = "Remotes folder not found in ReplicatedStorage"
@@ -407,7 +412,7 @@ function ChapterSelectController:SelectChapter(chapterId: number)
 
 		local startTime = os.clock()
 		while not completed and (os.clock() - startTime) < 15 do
-			task.wait(0.1)
+			task.wait(0.05)
 		end
 
 		if not completed then
@@ -422,15 +427,10 @@ function ChapterSelectController:SelectChapter(chapterId: number)
 			return
 		end
 
-		-- SUCCESS PATH: Server successfully loaded chapter and character
+		-- SUCCESS PATH: (3) & (4) EnterGameplay hides menus, sets camera, and fades in over 0.5s
 		print(string.format("[ChapterSelectController] State change: Chapter %d launch confirmed by server. Entering gameplay...", chapterId))
 		isRequestingPlay = false
 
-		if loadingFrame then
-			loadingFrame.Visible = false
-		end
-
-		local MenuController = require(script.Parent:WaitForChild("MenuController"))
 		MenuController:EnterGameplay()
 	end)
 end
@@ -438,7 +438,7 @@ end
 --[[
 	Failure recovery path:
 	- Resets button to "PLAY", clears debounce and isTransitioning
-	- Keeps the player on the Chapter Select screen
+	- Fades back in over 0.5s and keeps player in menu
 	- Warns the player with the failure reason
 --]]
 function ChapterSelectController:HandleLaunchFailure(chapterId: number, reason: string)
@@ -450,6 +450,7 @@ function ChapterSelectController:HandleLaunchFailure(chapterId: number, reason: 
 
 	local MenuController = require(script.Parent:WaitForChild("MenuController"))
 	MenuController:ResetChapterSelectPlayButton()
+	MenuController:FadeFromBlack(0.5)
 
 	warn(string.format("[ChapterSelectController] [LAUNCH FAILURE] Chapter %d could not be launched. Reason: %s",
 		chapterId, reason))

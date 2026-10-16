@@ -203,8 +203,8 @@ startObjective = function(index: number)
 			prompt = Instance.new("ProximityPrompt")
 			prompt.Name = "ObjectivePrompt"
 			prompt.ActionText = "Interact"
-			prompt.ObjectText = "[TERMINAL]"
-			prompt.HoldDuration = 0
+			prompt.ObjectText = "Terminal"
+			prompt.HoldDuration = 0.6
 			prompt.MaxActivationDistance = 10
 			prompt.RequiresLineOfSight = false
 			prompt.Parent = interactPart
@@ -212,10 +212,11 @@ startObjective = function(index: number)
 		end
 
 		-- Ensure prompt settings match requirements and enable only now
-		prompt.HoldDuration = 0
+		prompt.HoldDuration = 0.6
 		prompt.MaxActivationDistance = 10
 		prompt.RequiresLineOfSight = false
 		prompt.ActionText = "Interact"
+		prompt.ObjectText = "Terminal"
 		prompt.Enabled = true
 		print(string.format("[ObjectiveManager] ProximityPrompt enabled on '%s' for objective [%d/%d] ('%s').",
 			partName, index, #activeConfig.objectives, obj.id))
@@ -268,6 +269,13 @@ startObjective = function(index: number)
 					print(string.format("[ObjectiveManager] Dialogue '%s' completed. Completing objective '%s'.",
 						obj.dialogueId, obj.id))
 					completeCurrentObjective()
+				end, function()
+					-- Fallback if client fails to open dialogue
+					if isObjectiveActive and prompt and prompt.Parent then
+						hasTriggered = false
+						prompt.Enabled = true
+						warn(string.format("[ObjectiveManager] Re-enabled prompt on '%s' after dialogue confirmation timeout fallback.", partName))
+					end
 				end)
 			else
 				completeCurrentObjective()
@@ -328,6 +336,57 @@ end
 --]]
 function ObjectiveManager.GetCurrentIndex(): number
 	return currentObjectiveIndex
+end
+
+--[[
+	Studio test helper: Simulates full objective advancement sequence headless.
+--]]
+function ObjectiveManager.RunHeadlessTest(config: ChapterConfig): (boolean, string)
+	local completionFiredCount = 0
+	local sequenceLog: { string } = {}
+
+	local fakePlayer = {
+		Name = "TestPlayer",
+		UserId = 999999,
+		Character = nil,
+	} :: any
+
+	ObjectiveManager.Start(fakePlayer, config, function()
+		completionFiredCount += 1
+		table.insert(sequenceLog, "ChapterCompleted")
+	end)
+
+	if currentObjectiveIndex ~= 1 then
+		cleanup()
+		return false, string.format("Expected start at Objective 1, got %d", currentObjectiveIndex)
+	end
+	table.insert(sequenceLog, config.objectives[1].id)
+
+	-- 1. Simulate GoTo complete
+	completeCurrentObjective()
+	if currentObjectiveIndex ~= 2 then
+		cleanup()
+		return false, string.format("Expected advance to Objective 2, got %d", currentObjectiveIndex)
+	end
+	table.insert(sequenceLog, config.objectives[2].id)
+
+	-- 2. Simulate Interact + Dialogue complete
+	completeCurrentObjective()
+	if currentObjectiveIndex ~= 3 then
+		cleanup()
+		return false, string.format("Expected advance to Objective 3, got %d", currentObjectiveIndex)
+	end
+	table.insert(sequenceLog, config.objectives[3].id)
+
+	-- 3. Simulate EndTrigger complete
+	completeCurrentObjective()
+	cleanup()
+
+	if completionFiredCount ~= 1 then
+		return false, string.format("Expected completion callback to fire exactly once, fired %d times", completionFiredCount)
+	end
+
+	return true, "Objective sequence GoTo -> Interact -> EndTrigger validated; completion fired once"
 end
 
 return ObjectiveManager

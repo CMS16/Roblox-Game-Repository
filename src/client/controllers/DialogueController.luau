@@ -8,6 +8,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Constants = require(Shared:WaitForChild("Constants"))
@@ -26,15 +27,59 @@ local advanceLabel: TextLabel? = nil
 local advanceButton: TextButton? = nil
 local choicesContainer: Frame? = nil
 
-local activeLines: { { speaker: string, text: string } } = {}
+local activeDialogueId: string = ""
+local activeLines: { any } = {}
 local activeChoices: { { id: string, text: string } }? = nil
 local currentLineIndex = 1
 local isDialogueActive = false
 local isWaitingForChoice = false
+local isClosing = false
+
+-- Player movement freeze tracking
+local originalWalkSpeed = 16
+local originalJumpPower = 50
+local isMovementFrozen = false
 
 -- Remotes
+local startDialogueEvent: RemoteEvent? = nil
 local submitChoiceEvent: RemoteEvent? = nil
 local dialogueFinishedEvent: RemoteEvent? = nil
+local dialogueOpenedEvent: RemoteEvent? = nil
+
+--[[
+	Freezes player movement and keeps mouse cursor available for UI interaction.
+--]]
+local function freezePlayer()
+	local char = player.Character
+	if char then
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		if humanoid and not isMovementFrozen then
+			originalWalkSpeed = humanoid.WalkSpeed
+			originalJumpPower = humanoid.JumpPower
+			humanoid.WalkSpeed = 0
+			humanoid.JumpPower = 0
+			isMovementFrozen = true
+		end
+	end
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	UserInputService.MouseIconEnabled = true
+end
+
+--[[
+	Restores player movement upon dialogue dismissal.
+--]]
+local function unfreezePlayer()
+	if not isMovementFrozen then return end
+	isMovementFrozen = false
+	local char = player.Character
+	if char then
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = if originalWalkSpeed > 0 then originalWalkSpeed else 16
+			humanoid.JumpPower = if originalJumpPower > 0 then originalJumpPower else 50
+		end
+	end
+end
 
 --[[
 	Constructs the line-by-line dialogue box and choices container inside PlayerGui.
@@ -179,47 +224,75 @@ local function buildUI(): ScreenGui
 	return gui
 end
 
-function DialogueController:Init()
-	print("[DialogueController] Initializing Dialogue UI...")
-	buildUI()
+--[[
+	Connects remotes reliably at startup without giving up on timeouts.
+--]]
+local function connectRemotes()
+	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
+	startDialogueEvent = remotesFolder:WaitForChild("StartDialogue") :: RemoteEvent
+	submitChoiceEvent = remotesFolder:WaitForChild("SubmitDialogueChoice") :: RemoteEvent
+	dialogueFinishedEvent = remotesFolder:WaitForChild("DialogueFinished") :: RemoteEvent
+	dialogueOpenedEvent = remotesFolder:WaitForChild("DialogueOpened") :: RemoteEvent
 
-	task.spawn(function()
-		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
-		if not remotesFolder then return end
-
-		local startEvent = remotesFolder:WaitForChild("StartDialogue", 15) :: RemoteEvent?
-		submitChoiceEvent = remotesFolder:WaitForChild("SubmitDialogueChoice", 15) :: RemoteEvent?
-		dialogueFinishedEvent = remotesFolder:WaitForChild("DialogueFinished", 15) :: RemoteEvent?
-
-		if startEvent and startEvent:IsA("RemoteEvent") then
-			startEvent.OnClientEvent:Connect(function(payload: any)
-				if typeof(payload) == "table" and payload.lines then
-					self:StartDialogue(payload.lines, payload.choices)
-				end
-			end)
-			print("[DialogueController] Connected to StartDialogue remote.")
+	startDialogueEvent.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) == "table" and payload.lines then
+			DialogueController:OnStartDialogue(payload)
 		end
+	end)
+
+	dialogueFinishedEvent.OnClientEvent:Connect(function()
+		DialogueController:FinishDialogue(false)
 	end)
 end
 
+function DialogueController:Init()
+	buildUI()
+	connectRemotes()
+end
+
 function DialogueController:Start()
-	print("[DialogueController] Started.")
+	-- Client self-check: verify GUI and remotes
+	local missing: { string } = {}
+	if not dialogueGui or not dialogueGui.Parent then table.insert(missing, "DialogueGui") end
+	if not startDialogueEvent then table.insert(missing, "StartDialogue RemoteEvent") end
+	if not submitChoiceEvent then table.insert(missing, "SubmitDialogueChoice RemoteEvent") end
+	if not dialogueFinishedEvent then table.insert(missing, "DialogueFinished RemoteEvent") end
+
+	if #missing > 0 then
+		warn(string.format("[DialogueController] WARNING: Missing components at startup: %s", table.concat(missing, ", ")))
+	end
+
+	print("[DialogueController] Ready, listening for StartDialogue")
 end
 
 --[[
-	Displays a new dialogue sequence.
+	Handles StartDialogue RemoteEvent from server.
 --]]
-function DialogueController:StartDialogue(lines: { { speaker: string, text: string } }, choices: { { id: string, text: string } }?)
+function DialogueController:OnStartDialogue(payload: { id: string?, lines: { any }, choices: { { id: string, text: string } }? })
+	local dialogueId = payload.id or "Unknown"
+	local lines = payload.lines
+	local choices = payload.choices
+
 	if #lines == 0 then return end
 
-	print(string.format("[DialogueController] Dialogue started: %d lines, %d choices.",
-		#lines, choices and #choices or 0))
+	print(string.format("[DialogueController] StartDialogue received: %s, %d lines, %d choices",
+		dialogueId, #lines, choices and #choices or 0))
 
+	-- Confirm receipt back to server immediately
+	if dialogueOpenedEvent then
+		dialogueOpenedEvent:FireServer(dialogueId)
+	end
+
+	activeDialogueId = dialogueId
 	activeLines = lines
 	activeChoices = choices
 	currentLineIndex = 1
 	isDialogueActive = true
 	isWaitingForChoice = false
+	isClosing = false
+
+	-- Freeze player and release mouse
+	freezePlayer()
 
 	if choicesContainer then
 		choicesContainer.Visible = false
@@ -238,14 +311,43 @@ function DialogueController:StartDialogue(lines: { { speaker: string, text: stri
 end
 
 --[[
+	Displays a new dialogue sequence directly (local or test helper).
+--]]
+function DialogueController:StartDialogue(lines: { any }, choices: { { id: string, text: string } }?, id: string?)
+	self:OnStartDialogue({
+		id = id or "LocalDialogue",
+		lines = lines,
+		choices = choices,
+	})
+end
+
+--[[
 	Renders the active line inside the dialogue box.
 --]]
 function DialogueController:DisplayCurrentLine()
 	local line = activeLines[currentLineIndex]
 	if not line or not speakerLabel or not contentLabel or not advanceLabel then return end
 
-	speakerLabel.Text = line.speaker
-	contentLabel.Text = line.text
+	local speaker = ""
+	local content = ""
+
+	if typeof(line) == "table" then
+		speaker = line.speaker or ""
+		content = line.text or ""
+	elseif typeof(line) == "string" then
+		local s, c = string.match(line, "^(%[.-%]):%s*(.*)$")
+		if s and c then
+			speaker = s
+			content = c
+		else
+			speaker = ""
+			content = line
+		end
+	end
+
+	speakerLabel.Text = speaker
+	speakerLabel.Visible = (speaker ~= "")
+	contentLabel.Text = content
 
 	local isLastLine = (currentLineIndex == #activeLines)
 	if isLastLine and activeChoices and #activeChoices > 0 then
@@ -266,8 +368,8 @@ function DialogueController:AdvanceLine()
 		currentLineIndex += 1
 		self:DisplayCurrentLine()
 	else
-		-- Dialogue finished with no choices pending
-		self:FinishDialogue()
+		-- Dialogue finished with no choices pending - notify server to complete objective
+		self:FinishDialogue(true)
 	end
 end
 
@@ -332,10 +434,19 @@ function DialogueController:PresentChoices()
 
 		-- Choice selection
 		btn.Activated:Connect(function()
+			if not isDialogueActive or isClosing then return end
 			print(string.format("[DialogueController] Choice made: '%s' ('%s').", choice.id, choice.text))
+
+			-- Disable all choice buttons to avoid duplicate clicks
+			for _, c in ipairs(choicesContainer:GetChildren()) do
+				if c:IsA("TextButton") then c.Active = false end
+			end
+
 			if submitChoiceEvent then
 				submitChoiceEvent:FireServer(choice.id)
 			end
+
+			-- Cleanly close UI without race
 			self:FinishDialogue(false)
 		end)
 	end
@@ -344,12 +455,16 @@ function DialogueController:PresentChoices()
 end
 
 --[[
-	Hides the dialogue UI and optionally notifies the server that dialogue has concluded.
-	If notifyServer is false (such as when submitting a choice), skips the redundant DialogueFinished remote.
+	Hides the dialogue UI, unfreezes the player, and optionally notifies the server.
+	Guarded against duplicate closing calls.
 --]]
 function DialogueController:FinishDialogue(notifyServer: boolean?)
+	if not isDialogueActive or isClosing then return end
+	isClosing = true
 	isDialogueActive = false
 	isWaitingForChoice = false
+
+	unfreezePlayer()
 
 	if dialogBox then
 		dialogBox.Visible = false
@@ -358,9 +473,11 @@ function DialogueController:FinishDialogue(notifyServer: boolean?)
 		choicesContainer.Visible = false
 	end
 
-	if notifyServer ~= false and dialogueFinishedEvent then
+	if notifyServer and dialogueFinishedEvent then
 		dialogueFinishedEvent:FireServer()
 	end
+
+	isClosing = false
 	print("[DialogueController] Dialogue sequence closed.")
 end
 

@@ -110,21 +110,39 @@ local function createPlaceholderMap(chapterId: number): Model
 	interactPart.Position = Vector3.new(0, 3, 90)
 	interactPart.Anchored = true
 	interactPart.CanCollide = true
-	interactPart.Color = Color3.fromRGB(35, 42, 40)
+	interactPart.Color = Color3.fromRGB(130, 135, 140) -- Lighter grey for visibility
 	interactPart.Material = Enum.Material.Metal
 	interactPart.Parent = mapModel
+
+	-- Emissive neon accent strip across the terminal
+	local accentStrip = Instance.new("Part")
+	accentStrip.Name = "TerminalAccent"
+	accentStrip.Size = Vector3.new(3.8, 0.4, 0.2)
+	accentStrip.Position = Vector3.new(0, 5.5, 89.05)
+	accentStrip.Anchored = true
+	accentStrip.CanCollide = false
+	accentStrip.Material = Enum.Material.Neon
+	accentStrip.Color = Color3.fromRGB(229, 168, 59) -- Theme accent
+	accentStrip.Parent = mapModel
+
+	local light = Instance.new("PointLight")
+	light.Name = "TerminalLight"
+	light.Color = Color3.fromRGB(229, 168, 59)
+	light.Brightness = 1.5
+	light.Range = 12
+	light.Parent = accentStrip
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "ObjectivePrompt"
 	prompt.ActionText = "Interact"
-	prompt.ObjectText = "[TERMINAL]"
-	prompt.HoldDuration = 0
+	prompt.ObjectText = "Terminal"
+	prompt.HoldDuration = 0.6
 	prompt.MaxActivationDistance = 10
 	prompt.RequiresLineOfSight = false
 	prompt.Enabled = false -- Start disabled; enabled only when Interact objective becomes active
 	prompt.Parent = interactPart
-	print(string.format("[MapManager] ProximityPrompt created on '%s' before map parented (ActionText='%s', HoldDuration=0, MaxActivationDistance=10, RequiresLineOfSight=false, Enabled=false).",
-		interactPart.Name, prompt.ActionText))
+	print(string.format("[MapManager] ProximityPrompt created on '%s' before map parented (ActionText='%s', ObjectText='%s', HoldDuration=%.1f, MaxActivationDistance=10, RequiresLineOfSight=false, Enabled=false).",
+		interactPart.Name, prompt.ActionText, prompt.ObjectText, prompt.HoldDuration))
 
 	-- 6. End Trigger Target (Extraction Region Part)
 	local endPart = Instance.new("Part")

@@ -162,26 +162,54 @@ local function ensureFadeGui(): Frame
 	return frame
 end
 
+local activeFadeTween: Tween? = nil
+
 local function fadeToBlack(duration: number?): Tween
 	local frame = ensureFadeGui()
-	local d = duration or 0.4
+	if activeFadeTween then
+		activeFadeTween:Cancel()
+		activeFadeTween = nil
+	end
+
+	local d = duration or 0.5
 	local tw = TweenService:Create(frame, TweenInfo.new(d, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		BackgroundTransparency = 0,
 	})
+	activeFadeTween = tw
 	tw:Play()
 	tw.Completed:Wait()
+	if activeFadeTween == tw then
+		activeFadeTween = nil
+	end
 	return tw
 end
 
 local function fadeInFromBlack(duration: number?): Tween
 	local frame = ensureFadeGui()
-	local d = duration or 0.4
+	if activeFadeTween then
+		activeFadeTween:Cancel()
+		activeFadeTween = nil
+	end
+
+	local d = duration or 0.5
 	local tw = TweenService:Create(frame, TweenInfo.new(d, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 		BackgroundTransparency = 1,
 	})
+	activeFadeTween = tw
 	tw:Play()
 	tw.Completed:Wait()
+	if activeFadeTween == tw then
+		activeFadeTween = nil
+	end
 	return tw
+end
+
+function MenuController:FadeToBlack(duration: number?): Tween
+	return fadeToBlack(duration)
+end
+
+function MenuController:FadeFromBlack(duration: number?): Tween
+	return fadeInFromBlack(duration)
 end
 
 print("[MenuController] Module loaded successfully.")
@@ -990,10 +1018,12 @@ function MenuController:EnterGameplay()
 	isEnteringGameplay = true
 	print("[MenuController] State change: Entering gameplay state (EnterGameplay)...")
 
-	-- 1. Fade to black
-	fadeToBlack(0.4)
+	-- 1. Ensure screen is solid black (0.5s)
+	if not fadeFrame or fadeFrame.BackgroundTransparency > 0.05 then
+		fadeToBlack(0.5)
+	end
 
-	-- 2. Hide all menu view frames
+	-- 2. Hide all menu view frames while black
 	if mainViewInstance then
 		cancelScreenTween(mainViewInstance.Frame)
 		mainViewInstance:Hide()
@@ -1013,7 +1043,7 @@ function MenuController:EnterGameplay()
 	-- 3. Stop camera drift script completely
 	self:StopCameraPan()
 
-	-- 4. Wait for player character and Humanoid (timeout 5s)
+	-- 4. Wait for player character and Humanoid
 	local char = player.Character
 	if not char then
 		local startWait = os.clock()
@@ -1030,7 +1060,7 @@ function MenuController:EnterGameplay()
 		humanoid = char:WaitForChild("Humanoid", 5) :: Humanoid?
 	end
 
-	-- 5. Restore camera to custom player control
+	-- 5. Restore camera to custom player control bound to humanoid
 	camera = workspace.CurrentCamera or camera
 	camera.CameraType = Enum.CameraType.Custom
 	if humanoid then
@@ -1061,8 +1091,8 @@ function MenuController:EnterGameplay()
 		menuGui.Enabled = false
 	end
 
-	-- 10. Fade back in from black
-	fadeInFromBlack(0.4)
+	-- 10. Fade back in from black over 0.5s
+	fadeInFromBlack(0.5)
 
 	isEnteringGameplay = false
 	print("[MenuController] State change: Gameplay active. Player controls and camera engaged.")
@@ -1070,10 +1100,10 @@ end
 
 --[[
 	Transitions the client cleanly from active gameplay back to the main menu:
-	- Fades screen to solid black (0.4s) to conceal map teardown and character destruction
+	- Fades screen to solid black (0.5s) to conceal map teardown and character destruction
 	- Cleans up or disables gameplay UI (ObjectiveController, DialogueController)
 	- Re-enables MenuGui (Enabled = true), displays MainMenuFrame, and restarts camera drift
-	- Fades back in from black (0.4s)
+	- Fades back in from black (0.5s)
 --]]
 function MenuController:ReturnToMenu()
 	if isReturningToMenu then
@@ -1083,8 +1113,8 @@ function MenuController:ReturnToMenu()
 	isReturningToMenu = true
 	print("[MenuController] State change: Leaving gameplay, returning to main menu (ReturnToMenu)...")
 
-	-- 1. Fade to black
-	fadeToBlack(0.4)
+	-- 1. Fade to black over 0.5s
+	fadeToBlack(0.5)
 
 	-- 2. Clean up or disable any gameplay UI
 	local okObj, ObjectiveController = pcall(function()
@@ -1098,7 +1128,7 @@ function MenuController:ReturnToMenu()
 		return require(script.Parent:WaitForChild("DialogueController"))
 	end)
 	if okDia and DialogueController then
-		DialogueController:FinishDialogue()
+		DialogueController:FinishDialogue(false)
 	end
 
 	-- 3. Enable MenuGui, show MainMenuFrame, reset camera drift
@@ -1119,8 +1149,8 @@ function MenuController:ReturnToMenu()
 
 	self:OpenMenu()
 
-	-- 4. Fade back in from black
-	fadeInFromBlack(0.4)
+	-- 4. Fade back in from black over 0.5s
+	fadeInFromBlack(0.5)
 
 	isReturningToMenu = false
 	print("[MenuController] State change: Returned to main menu successfully. Drift active.")

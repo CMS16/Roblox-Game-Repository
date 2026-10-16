@@ -185,29 +185,35 @@ local function buildUI(): ScreenGui
 	return gui
 end
 
-function ObjectiveController:Init()
-	print("[ObjectiveController] Initializing Objective HUD...")
-	buildUI()
+local objectiveUpdateEvent: RemoteEvent? = nil
 
-	-- Listen for server-authoritative objective updates
-	task.spawn(function()
-		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
-		if not remotesFolder then return end
+local function connectRemotes()
+	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
+	objectiveUpdateEvent = remotesFolder:WaitForChild("ObjectiveUpdate") :: RemoteEvent
 
-		local event = remotesFolder:WaitForChild("ObjectiveUpdate", 15) :: RemoteEvent?
-		if event and event:IsA("RemoteEvent") then
-			event.OnClientEvent:Connect(function(payload: any)
-				if typeof(payload) == "table" then
-					self:DisplayObjective(payload.description, payload.index, payload.total)
-				end
-			end)
-			print("[ObjectiveController] Connected to ObjectiveUpdate remote.")
+	objectiveUpdateEvent.OnClientEvent:Connect(function(payload: any)
+		if typeof(payload) == "table" then
+			ObjectiveController:DisplayObjective(payload.description, payload.index, payload.total)
 		end
 	end)
 end
 
+function ObjectiveController:Init()
+	buildUI()
+	connectRemotes()
+end
+
 function ObjectiveController:Start()
-	print("[ObjectiveController] Started.")
+	-- Client self-check: verify GUI and remotes
+	local missing: { string } = {}
+	if not screenGui or not screenGui.Parent then table.insert(missing, "ObjectiveGui") end
+	if not objectiveUpdateEvent then table.insert(missing, "ObjectiveUpdate RemoteEvent") end
+
+	if #missing > 0 then
+		warn(string.format("[ObjectiveController] WARNING: Missing components at startup: %s", table.concat(missing, ", ")))
+	end
+
+	print("[ObjectiveController] Ready, listening for ObjectiveUpdate")
 
 	local UserInputService = game:GetService("UserInputService")
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
