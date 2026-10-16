@@ -50,7 +50,7 @@ local objectiveUpdateEvent: RemoteEvent
 --[[
 	Ensures the ObjectiveUpdate RemoteEvent exists in ReplicatedStorage.Remotes.
 --]]
-local function ensureRemotes()
+function ObjectiveManager.ensureRemotes()
 	local folder = ReplicatedStorage:FindFirstChild("Remotes")
 	if not folder then
 		folder = Instance.new("Folder")
@@ -90,12 +90,12 @@ local function completeCurrentObjective()
 	clearConnections()
 
 	local obj = activeConfig.objectives[currentObjectiveIndex]
-	print(string.format("[ObjectiveManager] Objective [%d/%d] ('%s') COMPLETED by %s.",
-		currentObjectiveIndex, #activeConfig.objectives, obj.id, activePlayer.Name))
+	print(string.format("[ObjectiveManager] Objective completed: [%d/%d] '%s' (%s) by %s.",
+		currentObjectiveIndex, #activeConfig.objectives, obj.id, obj.objectiveType, activePlayer.Name))
 
 	-- Check if this was an end trigger
 	if obj.isEndTrigger or currentObjectiveIndex >= #activeConfig.objectives then
-		print("[ObjectiveManager] All chapter objectives fulfilled. Invoking chapter completion.")
+		print(string.format("[ObjectiveManager] Chapter end trigger reached by %s! Completing chapter...", activePlayer.Name))
 		if onCompleteCallback then
 			onCompleteCallback()
 		end
@@ -162,6 +162,10 @@ startObjective = function(index: number)
 			local dist = (hrp.Position - targetPart.Position).Magnitude
 			local maxDistance = math.max(targetPart.Size.Magnitude, 24)
 			if dist <= maxDistance then
+				if obj.isEndTrigger then
+					print(string.format("[ObjectiveManager] Chapter end trigger reached: %s touched '%s'.",
+						activePlayer.Name, partName))
+				end
 				completeCurrentObjective()
 			end
 		end)
@@ -181,32 +185,76 @@ startObjective = function(index: number)
 		local prompt = interactPart:FindFirstChildWhichIsA("ProximityPrompt", true)
 		if not prompt then
 			prompt = Instance.new("ProximityPrompt")
+			prompt.Name = "ObjectivePrompt"
 			prompt.ActionText = "Interact"
-			prompt.ObjectText = "[INTERACT]"
+			prompt.ObjectText = "[TERMINAL]"
+			prompt.HoldDuration = 0
+			prompt.MaxActivationDistance = 10
+			prompt.RequiresLineOfSight = false
 			prompt.Parent = interactPart
+			print(string.format("[ObjectiveManager] ProximityPrompt created on '%s' (fallback).", partName))
 		end
 
+		-- Ensure prompt settings match requirements and enable only now
+		prompt.HoldDuration = 0
+		prompt.MaxActivationDistance = 10
+		prompt.RequiresLineOfSight = false
+		prompt.ActionText = "Interact"
 		prompt.Enabled = true
+		print(string.format("[ObjectiveManager] ProximityPrompt enabled on '%s' for objective [%d/%d] ('%s').",
+			partName, index, #activeConfig.objectives, obj.id))
+
+		local hasTriggered = false
 
 		local conn = prompt.Triggered:Connect(function(triggeringPlayer)
-			if not isObjectiveActive or triggeringPlayer ~= activePlayer then return end
+			print(string.format("[ObjectiveManager] ProximityPrompt triggered on '%s' by %s.",
+				partName, triggeringPlayer.Name))
+
+			-- Validation 1: Objective state and active player
+			if not isObjectiveActive or triggeringPlayer ~= activePlayer then
+				warn(string.format("[ObjectiveManager] Prompt trigger rejected: isObjectiveActive=%s, triggeringPlayer=%s, activePlayer=%s",
+					tostring(isObjectiveActive), triggeringPlayer.Name, activePlayer and activePlayer.Name or "nil"))
+				return
+			end
+
+			-- Validation 2: Debounce against triggering twice
+			if hasTriggered then
+				print(string.format("[ObjectiveManager] Ignoring duplicate prompt trigger from %s.", triggeringPlayer.Name))
+				return
+			end
+
+			-- Validation 3: Character and HumanoidRootPart presence
 			local character = activePlayer.Character
 			local hrp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if not hrp then return end
+			if not hrp then
+				warn("[ObjectiveManager] Prompt trigger rejected: HumanoidRootPart missing.")
+				return
+			end
 
-			-- Proximity verification
+			-- Validation 4: Distance check
 			local dist = (hrp.Position - interactPart.Position).Magnitude
-			if dist <= (prompt.MaxActivationDistance + 8) then
-				prompt.Enabled = false
+			local maxDist = prompt.MaxActivationDistance + 8
+			if dist > maxDist then
+				warn(string.format("[ObjectiveManager] Prompt trigger rejected: distance %.1f exceeds allowed %.1f studs.",
+					dist, maxDist))
+				return
+			end
 
-				if obj.dialogueId then
-					print(string.format("[ObjectiveManager] Interaction triggered dialogue: '%s'", obj.dialogueId))
-					DialogueManager.PlayDialogue(activePlayer, obj.dialogueId, function()
-						completeCurrentObjective()
-					end)
-				else
+			-- Lock debounce and disable prompt immediately
+			hasTriggered = true
+			prompt.Enabled = false
+			print(string.format("[ObjectiveManager] Server validated prompt trigger on '%s' for %s (dist=%.1f). Prompt disabled.",
+				partName, activePlayer.Name, dist))
+
+			if obj.dialogueId then
+				print(string.format("[ObjectiveManager] Dialogue started: starting '%s' for %s.", obj.dialogueId, activePlayer.Name))
+				DialogueManager.PlayDialogue(activePlayer, obj.dialogueId, function()
+					print(string.format("[ObjectiveManager] Dialogue '%s' completed. Completing objective '%s'.",
+						obj.dialogueId, obj.id))
 					completeCurrentObjective()
-				end
+				end)
+			else
+				completeCurrentObjective()
 			end
 		end)
 		table.insert(activeConnections, conn)

@@ -43,10 +43,13 @@ local startDialogueEvent: RemoteEvent
 local submitChoiceEvent: RemoteEvent
 local dialogueFinishedEvent: RemoteEvent
 
+local choiceConn: RBXScriptConnection? = nil
+local finishedConn: RBXScriptConnection? = nil
+
 --[[
 	Ensures the necessary RemoteEvents for dialogue replication exist.
 --]]
-local function ensureRemotes()
+function DialogueManager.ensureRemotes()
 	local folder = ReplicatedStorage:FindFirstChild("Remotes")
 	if not folder then
 		folder = Instance.new("Folder")
@@ -82,11 +85,18 @@ end
 function DialogueManager.Init(config: ChapterConfig, saveService: any)
 	activeConfig = config
 	activeDialogueSession = nil
-	ensureRemotes()
+	DialogueManager.ensureRemotes()
 
-	-- Hook client choice submission
-	submitChoiceEvent.OnServerEvent:Connect(function(player: Player, choiceId: any)
-		if not activeDialogueSession or activeDialogueSession.player ~= player then return end
+	-- Disconnect any previous connections
+	if choiceConn then choiceConn:Disconnect(); choiceConn = nil end
+	if finishedConn then finishedConn:Disconnect(); finishedConn = nil end
+
+	-- Hook client choice submission: validates choice, persists flag, and cleanly completes dialogue session
+	choiceConn = submitChoiceEvent.OnServerEvent:Connect(function(player: Player, choiceId: any)
+		if not activeDialogueSession or activeDialogueSession.player ~= player then
+			warn(string.format("[DialogueManager] Choice ignored: active session invalid for %s.", player.Name))
+			return
+		end
 		if activeDialogueSession.isCompleted then return end
 
 		local dialogue = activeDialogueSession.dialogue
@@ -94,19 +104,32 @@ function DialogueManager.Init(config: ChapterConfig, saveService: any)
 
 		for _, choice in ipairs(dialogue.choices) do
 			if choice.id == choiceId then
-				print(string.format("[DialogueManager] Player %s picked choice '%s' (%s)", player.Name, choice.id, choice.text))
+				print(string.format("[DialogueManager] Choice made: %s selected '%s' ('%s').",
+					player.Name, choice.id, choice.text))
 				if choice.flagKey then
 					saveService:SetChoiceFlag(player, choice.flagKey, choice.flagValue)
-					print(string.format("[DialogueManager] Recorded choice flag '%s' = %s in SaveService.",
+					print(string.format("[DialogueManager] Choice flag recorded: '%s' = %s in SaveService.",
 						choice.flagKey, tostring(choice.flagValue)))
 				end
-				break
+
+				-- Clean completion: finalize session immediately upon valid choice selection
+				activeDialogueSession.isCompleted = true
+				local callback = activeDialogueSession.onFinished
+				activeDialogueSession = nil
+				print(string.format("[DialogueManager] Dialogue '%s' completed cleanly via choice selection for %s.",
+					dialogue.id, player.Name))
+				if callback then
+					callback()
+				end
+				return
 			end
 		end
+
+		warn(string.format("[DialogueManager] Unknown choice ID '%s' submitted by %s.", tostring(choiceId), player.Name))
 	end)
 
-	-- Hook client dialogue completion signal
-	dialogueFinishedEvent.OnServerEvent:Connect(function(player: Player)
+	-- Hook client dialogue completion signal (for dialogues without choices)
+	finishedConn = dialogueFinishedEvent.OnServerEvent:Connect(function(player: Player)
 		if not activeDialogueSession or activeDialogueSession.player ~= player then return end
 		if activeDialogueSession.isCompleted then return end
 
@@ -137,7 +160,7 @@ function DialogueManager.PlayDialogue(player: Player, dialogueId: string, onFini
 		return
 	end
 
-	print(string.format("[DialogueManager] Playing dialogue '%s' for %s (%d lines, %d choices)",
+	print(string.format("[DialogueManager] Dialogue started: '%s' for %s (%d lines, %d choices).",
 		dialogueId, player.Name, #dialogue.lines, dialogue.choices and #dialogue.choices or 0))
 
 	activeDialogueSession = {
@@ -172,6 +195,8 @@ end
 function DialogueManager.Cleanup()
 	activeConfig = nil
 	activeDialogueSession = nil
+	if choiceConn then choiceConn:Disconnect(); choiceConn = nil end
+	if finishedConn then finishedConn:Disconnect(); finishedConn = nil end
 end
 
 return DialogueManager

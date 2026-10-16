@@ -238,6 +238,9 @@ end
 function ObjectiveController:DisplayObjective(description: string, index: number?, total: number?)
 	if not hudFrame or not objectiveTextLabel then return end
 
+	print(string.format("[ObjectiveController] Objective HUD updated: [%s/%s] '%s'.",
+		tostring(index), tostring(total), description))
+
 	objectiveTextLabel.Text = description
 	if countLabel and index and total then
 		countLabel.Text = string.format("[%d/%d]", index, total)

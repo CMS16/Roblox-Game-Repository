@@ -212,6 +212,9 @@ end
 function DialogueController:StartDialogue(lines: { { speaker: string, text: string } }, choices: { { id: string, text: string } }?)
 	if #lines == 0 then return end
 
+	print(string.format("[DialogueController] Dialogue started: %d lines, %d choices.",
+		#lines, choices and #choices or 0))
+
 	activeLines = lines
 	activeChoices = choices
 	currentLineIndex = 1
@@ -329,11 +332,11 @@ function DialogueController:PresentChoices()
 
 		-- Choice selection
 		btn.Activated:Connect(function()
-			print(string.format("[DialogueController] Selected choice '%s' (%s)", choice.id, choice.text))
+			print(string.format("[DialogueController] Choice made: '%s' ('%s').", choice.id, choice.text))
 			if submitChoiceEvent then
 				submitChoiceEvent:FireServer(choice.id)
 			end
-			self:FinishDialogue()
+			self:FinishDialogue(false)
 		end)
 	end
 
@@ -341,9 +344,10 @@ function DialogueController:PresentChoices()
 end
 
 --[[
-	Hides the dialogue UI and notifies the server that dialogue has concluded.
+	Hides the dialogue UI and optionally notifies the server that dialogue has concluded.
+	If notifyServer is false (such as when submitting a choice), skips the redundant DialogueFinished remote.
 --]]
-function DialogueController:FinishDialogue()
+function DialogueController:FinishDialogue(notifyServer: boolean?)
 	isDialogueActive = false
 	isWaitingForChoice = false
 
@@ -354,7 +358,7 @@ function DialogueController:FinishDialogue()
 		choicesContainer.Visible = false
 	end
 
-	if dialogueFinishedEvent then
+	if notifyServer ~= false and dialogueFinishedEvent then
 		dialogueFinishedEvent:FireServer()
 	end
 	print("[DialogueController] Dialogue sequence closed.")

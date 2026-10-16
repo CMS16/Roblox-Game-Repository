@@ -28,6 +28,7 @@ local Workspace = game:GetService("Workspace")
 
 local MapManager = {}
 local currentMapModel: Model? = nil
+local hiddenBaseplate: Part? = nil
 
 --[[
 	Synthesizes a clean placeholder baseplate map model containing the necessary
@@ -37,21 +38,22 @@ local function createPlaceholderMap(chapterId: number): Model
 	local mapModel = Instance.new("Model")
 	mapModel.Name = string.format("Chapter%d_PlaceholderMap", chapterId)
 
-	-- 1. Baseplate platform
+	-- 1. Baseplate platform (Single solid opaque floor part, no coplanar overlaps)
 	local floor = Instance.new("Part")
 	floor.Name = "ChapterFloor"
-	floor.Size = Vector3.new(250, 4, 250)
+	floor.Size = Vector3.new(300, 4, 300)
 	floor.Position = Vector3.new(0, -2, 70)
 	floor.Anchored = true
+	floor.CanCollide = true
 	floor.Material = Enum.Material.Concrete
-	floor.Color = Color3.fromRGB(45, 48, 47)
+	floor.Color = Color3.fromRGB(42, 45, 44)
 	floor.Parent = mapModel
 
-	-- 2. Initial Player Spawn Location
+	-- 2. Initial Player Spawn Location (positioned cleanly above floor to prevent z-fighting)
 	local spawn = Instance.new("SpawnLocation")
 	spawn.Name = "SpawnLocation"
-	spawn.Size = Vector3.new(12, 1, 12)
-	spawn.Position = Vector3.new(0, 0.5, 0)
+	spawn.Size = Vector3.new(12, 0.2, 12)
+	spawn.Position = Vector3.new(0, 0.1, 0)
 	spawn.Anchored = true
 	spawn.CanCollide = true
 	spawn.Duration = 0
@@ -114,12 +116,15 @@ local function createPlaceholderMap(chapterId: number): Model
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "ObjectivePrompt"
-	prompt.ActionText = "Access"
-	prompt.ObjectText = "[PLACEHOLDER: TERMINAL]"
-	prompt.HoldDuration = 0.5
-	prompt.MaxActivationDistance = 12
+	prompt.ActionText = "Interact"
+	prompt.ObjectText = "[TERMINAL]"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 10
 	prompt.RequiresLineOfSight = false
+	prompt.Enabled = false -- Start disabled; enabled only when Interact objective becomes active
 	prompt.Parent = interactPart
+	print(string.format("[MapManager] ProximityPrompt created on '%s' before map parented (ActionText='%s', HoldDuration=0, MaxActivationDistance=10, RequiresLineOfSight=false, Enabled=false).",
+		interactPart.Name, prompt.ActionText))
 
 	-- 6. End Trigger Target (Extraction Region Part)
 	local endPart = Instance.new("Part")
@@ -181,6 +186,15 @@ function MapManager.LoadMap(chapterId: number): Model
 	loadedModel.Parent = Workspace
 	currentMapModel = loadedModel
 
+	-- Prevent z-fighting: If default workspace Baseplate is present, hide it while chapter map is loaded
+	local defaultBaseplate = Workspace:FindFirstChild("Baseplate") :: Part?
+	if defaultBaseplate and defaultBaseplate:IsA("Part") then
+		hiddenBaseplate = defaultBaseplate
+		defaultBaseplate.Transparency = 1
+		defaultBaseplate.CanCollide = false
+		print("[MapManager] Default Workspace.Baseplate hidden (Transparency=1, CanCollide=false) to prevent coplanar z-fighting with ChapterFloor.")
+	end
+
 	return loadedModel
 end
 
@@ -197,13 +211,21 @@ function MapManager.GetPart(partName: string): BasePart?
 end
 
 --[[
-	Unloads the active map model from Workspace.
+	Unloads the active map model from Workspace and restores workspace Baseplate.
 --]]
 function MapManager.UnloadMap()
 	if currentMapModel then
 		currentMapModel:Destroy()
 		currentMapModel = nil
 		print("[MapManager] Active chapter map unloaded from Workspace.")
+	end
+
+	-- Restore default workspace Baseplate
+	if hiddenBaseplate and hiddenBaseplate.Parent then
+		hiddenBaseplate.Transparency = 0
+		hiddenBaseplate.CanCollide = true
+		hiddenBaseplate = nil
+		print("[MapManager] Default Workspace.Baseplate restored (Transparency=0, CanCollide=true).")
 	end
 end
 

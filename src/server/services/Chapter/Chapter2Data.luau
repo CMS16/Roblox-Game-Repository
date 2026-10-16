@@ -70,16 +70,10 @@ local Chapter2Data: ChapterConfig = {
 			},
 			choices = {
 				{
-					id = "choice_archive",
-					text = "[PLACEHOLDER: Option A: Transmit archive logs]",
+					id = "choice_confirm",
+					text = "[PLACEHOLDER: Acknowledge and proceed]",
 					flagKey = "ch2_terminal_action",
-					flagValue = "archive",
-				},
-				{
-					id = "choice_purge",
-					text = "[PLACEHOLDER: Option B: Purge local records]",
-					flagKey = "ch2_terminal_action",
-					flagValue = "purge",
+					flagValue = "confirmed",
 				},
 			},
 		},

@@ -83,6 +83,8 @@ end
 function ChapterService:Init()
 	print("[ChapterService] Initializing...")
 	ensureRemotes()
+	DialogueManager.ensureRemotes()
+	ObjectiveManager.ensureRemotes()
 end
 
 function ChapterService:Start()
