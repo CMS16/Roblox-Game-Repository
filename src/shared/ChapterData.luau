@@ -86,3 +86,4 @@ function ChapterDataModule.GetChapterById(id: number): ChapterInfo?
 end
 
 return table.freeze(ChapterDataModule)
+

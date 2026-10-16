@@ -48,6 +48,39 @@
             512
           ]
         }
+      },
+      "MenuCameraPath": {
+        "$className": "Folder",
+        "Point1": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "CanCollide": false,
+            "Transparency": 1,
+            "Size": [2, 2, 2],
+            "CFrame": [0, 16, 50, 1, 0, 0, 0, 0.9659, 0.2588, 0, -0.2588, 0.9659]
+          }
+        },
+        "Point2": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "CanCollide": false,
+            "Transparency": 1,
+            "Size": [2, 2, 2],
+            "CFrame": [35, 19, 35, 0.9659, -0.0669, 0.25, 0, 0.9659, 0.2588, -0.2588, -0.25, 0.933]
+          }
+        },
+        "Point3": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "CanCollide": false,
+            "Transparency": 1,
+            "Size": [2, 2, 2],
+            "CFrame": [-35, 21, 20, 0.9659, 0.0669, -0.25, 0, 0.9659, 0.2588, 0.2588, -0.25, 0.933]
+          }
+        }
       }
     },
     "Lighting": {

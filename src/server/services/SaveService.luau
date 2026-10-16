@@ -6,7 +6,14 @@
 	- Tracking unlocked & completed chapters
 	- Tracking story choice flags
 	- Saving user options (volume, settings)
+	- Handling client <-> server networking for options & progress
 	- Admin/Debug save data resets
+	
+	PLAIN ENGLISH BACKEND EXPLANATION:
+	When players are in the game, their save data is kept in "sessionCache" in server RAM for instant speed.
+	When a player adjusts a volume slider on their client, the client fires the "UpdateSettings" RemoteEvent.
+	The server receives it below, verifies that the numbers are safe (0% to 100%), and saves it to their session.
+	When they leave, SaveData() will persist it to Roblox's permanent DataStore.
 --]]
 
 local DataStoreService = game:GetService("DataStoreService")
@@ -16,6 +23,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Types = require(Shared:WaitForChild("Types"))
 local Constants = require(Shared:WaitForChild("Constants"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
 
 type PlayerSaveData = Types.PlayerSaveData
 
@@ -50,7 +58,39 @@ end
 function SaveService:Start()
 	print("[SaveService] Starting...")
 	
-	-- Connect player lifecycle events
+	-- 1. Initialize network remotes folder and instances
+	Remotes.InitServer()
+
+	-- 2. Setup listener for settings updates from the client options screen
+	local updateSettingsEvent = Remotes.GetRemoteEvent(Constants.REMOTES.UPDATE_SETTINGS)
+	updateSettingsEvent.OnServerEvent:Connect(function(player: Player, newSettings: any)
+		if typeof(newSettings) ~= "table" then return end
+		local data = sessionCache[player.UserId]
+		if not data then return end
+		
+		-- Sanitize & clamp volume values between 0.0 and 1.0 (prevents corrupted or negative data)
+		local musicVol = math.clamp(tonumber(newSettings.MusicVolume) or data.settings.MusicVolume, 0, 1)
+		local sfxVol = math.clamp(tonumber(newSettings.SfxVolume) or data.settings.SfxVolume, 0, 1)
+		local masterVol = math.clamp(tonumber(newSettings.MasterVolume) or data.settings.MasterVolume, 0, 1)
+		
+		data.settings.MusicVolume = musicVol
+		data.settings.SfxVolume = sfxVol
+		data.settings.MasterVolume = masterVol
+		
+		print(string.format("[SaveService] Updated settings for %s (Music: %.2f, SFX: %.2f)", player.Name, musicVol, sfxVol))
+	end)
+
+	-- 3. Setup RemoteFunction answering client queries for saved settings
+	local getSettingsFunc = Remotes.GetRemoteFunction(Constants.REMOTES.GET_SETTINGS)
+	getSettingsFunc.OnServerInvoke = function(player: Player)
+		local data = sessionCache[player.UserId]
+		if data then
+			return data.settings
+		end
+		return Constants.DEFAULT_SETTINGS
+	end
+
+	-- 4. Connect player lifecycle events
 	Players.PlayerAdded:Connect(function(player: Player)
 		self:LoadData(player)
 	end)

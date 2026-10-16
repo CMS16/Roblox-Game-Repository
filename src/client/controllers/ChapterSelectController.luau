@@ -68,3 +68,4 @@ function ChapterSelectController:SelectChapter(chapterId: number)
 end
 
 return ChapterSelectController
+
