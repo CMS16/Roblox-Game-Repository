@@ -298,8 +298,6 @@ function ChapterSelectController:HandleLifecycleState(payload: { State: string, 
 		if loadingFrame then
 			loadingFrame.Visible = false
 		end
-		-- Hide Menu ScreenGui and restore camera to character control
-		MenuController:CloseMenu()
 		isRequestingPlay = false
 
 	elseif state == "Completed" then
@@ -326,9 +324,10 @@ function ChapterSelectController:HandleLifecycleState(payload: { State: string, 
 			loadingFrame.Visible = false
 		end
 		ObjectiveController:Hide()
-		-- Restore main menu and camera drift
-		MenuController:OpenMenu()
 		isRequestingPlay = false
+
+		-- Restore main menu and camera drift via MenuController:ReturnToMenu()
+		MenuController:ReturnToMenu()
 
 		-- Refresh unlocked chapters so carousel updates
 		self:GetUnlockedChapters(3.0)
@@ -367,6 +366,10 @@ end
 
 --[[
 	Fires server request to load the selected chapter if unlocked.
+	Includes:
+	- 15-second timeout protection
+	- Debounce and PLAY button reset on error/timeout/rejection
+	- Smooth transition into gameplay via MenuController:EnterGameplay() on success
 --]]
 function ChapterSelectController:SelectChapter(chapterId: number)
 	if isRequestingPlay then
@@ -374,33 +377,82 @@ function ChapterSelectController:SelectChapter(chapterId: number)
 		return
 	end
 	isRequestingPlay = true
-	print(string.format("[ChapterSelectController] Requesting play for Chapter %d...", chapterId))
+	print(string.format("[ChapterSelectController] State change: Requesting play for Chapter %d...", chapterId))
 
 	task.spawn(function()
 		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
 		if not remotesFolder then
-			warn("[ChapterSelectController] Remotes folder not found!")
-			isRequestingPlay = false
+			local reason = "Remotes folder not found in ReplicatedStorage"
+			self:HandleLaunchFailure(chapterId, reason)
 			return
 		end
 
 		local playFn = remotesFolder:WaitForChild("PlayChapter", 15) :: RemoteFunction?
 		if not playFn or not playFn:IsA("RemoteFunction") then
-			warn("[ChapterSelectController] PlayChapter RemoteFunction not found!")
-			isRequestingPlay = false
+			local reason = "PlayChapter RemoteFunction not found"
+			self:HandleLaunchFailure(chapterId, reason)
 			return
 		end
 
-		local ok, result = pcall(function()
-			return playFn:InvokeServer(chapterId)
+		local completed = false
+		local invokeOk = false
+		local result: any = nil
+
+		task.spawn(function()
+			invokeOk, result = pcall(function()
+				return playFn:InvokeServer(chapterId)
+			end)
+			completed = true
 		end)
 
-		if not ok or result == false then
-			warn(string.format("[ChapterSelectController] PlayChapter server invocation failed for Chapter %d: %s",
-				chapterId, tostring(result)))
-			isRequestingPlay = false
+		local startTime = os.clock()
+		while not completed and (os.clock() - startTime) < 15 do
+			task.wait(0.1)
 		end
+
+		if not completed then
+			local reason = "Server request timed out after 15 seconds"
+			self:HandleLaunchFailure(chapterId, reason)
+			return
+		end
+
+		if not invokeOk or result ~= true then
+			local reason = if not invokeOk then tostring(result) else "Server rejected play request (chapter locked or failed to load)"
+			self:HandleLaunchFailure(chapterId, reason)
+			return
+		end
+
+		-- SUCCESS PATH: Server successfully loaded chapter and character
+		print(string.format("[ChapterSelectController] State change: Chapter %d launch confirmed by server. Entering gameplay...", chapterId))
+		isRequestingPlay = false
+
+		if loadingFrame then
+			loadingFrame.Visible = false
+		end
+
+		local MenuController = require(script.Parent:WaitForChild("MenuController"))
+		MenuController:EnterGameplay()
 	end)
+end
+
+--[[
+	Failure recovery path:
+	- Resets button to "PLAY", clears debounce and isTransitioning
+	- Keeps the player on the Chapter Select screen
+	- Warns the player with the failure reason
+--]]
+function ChapterSelectController:HandleLaunchFailure(chapterId: number, reason: string)
+	isRequestingPlay = false
+
+	if loadingFrame then
+		loadingFrame.Visible = false
+	end
+
+	local MenuController = require(script.Parent:WaitForChild("MenuController"))
+	MenuController:ResetChapterSelectPlayButton()
+
+	warn(string.format("[ChapterSelectController] [LAUNCH FAILURE] Chapter %d could not be launched. Reason: %s",
+		chapterId, reason))
 end
 
 return ChapterSelectController

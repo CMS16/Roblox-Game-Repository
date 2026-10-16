@@ -42,7 +42,7 @@ local function buildUI(): ScreenGui
 	-- HUD Container
 	local frame = Instance.new("Frame")
 	frame.Name = "ObjectiveHUD"
-	frame.Size = UDim2.new(0, 360, 0, 64)
+	frame.Size = UDim2.new(0, 360, 0, 92)
 	frame.Position = UDim2.new(0, 24, 0, 16)
 	frame.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
 	frame.BackgroundTransparency = 0.2
@@ -103,7 +103,7 @@ local function buildUI(): ScreenGui
 	-- Description text
 	local desc = Instance.new("TextLabel")
 	desc.Name = "DescriptionLabel"
-	desc.Size = UDim2.new(1, -24, 0, 32)
+	desc.Size = UDim2.new(1, -24, 0, 34)
 	desc.Position = UDim2.new(0, 14, 0, 26)
 	desc.BackgroundTransparency = 1
 	desc.Font = Constants.THEME.FONT_BODY
@@ -115,6 +115,70 @@ local function buildUI(): ScreenGui
 	desc.Text = ""
 	desc.Parent = frame
 	objectiveTextLabel = desc
+
+	-- Return to Menu / Abort Mission Button
+	local leaveBtn = Instance.new("TextButton")
+	leaveBtn.Name = "LeaveChapterButton"
+	leaveBtn.Size = UDim2.new(0, 130, 0, 20)
+	leaveBtn.Position = UDim2.new(1, -140, 0, 68)
+	leaveBtn.BackgroundColor3 = Constants.THEME.COLOR_BACKGROUND_DARK
+	leaveBtn.BackgroundTransparency = 0.5
+	leaveBtn.BorderSizePixel = 0
+	leaveBtn.Font = Constants.THEME.FONT_BUTTON
+	leaveBtn.TextSize = 11
+	leaveBtn.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
+	leaveBtn.Text = "[ RETURN TO MENU ]"
+	leaveBtn.AutoButtonColor = false
+	leaveBtn.Parent = frame
+
+	local leaveCorner = Instance.new("UICorner")
+	leaveCorner.CornerRadius = UDim.new(0, 3)
+	leaveCorner.Parent = leaveBtn
+
+	local leaveStroke = Instance.new("UIStroke")
+	leaveStroke.Color = Constants.THEME.COLOR_PANEL_BORDER
+	leaveStroke.Thickness = 1
+	leaveStroke.Transparency = 0.5
+	leaveStroke.Parent = leaveBtn
+
+	leaveBtn.MouseEnter:Connect(function()
+		TweenService:Create(leaveBtn, TweenInfo.new(0.15), {
+			BackgroundColor3 = Constants.THEME.COLOR_PANEL_BORDER,
+			TextColor3 = Constants.THEME.COLOR_ACCENT,
+		}):Play()
+		TweenService:Create(leaveStroke, TweenInfo.new(0.15), {
+			Color = Constants.THEME.COLOR_ACCENT,
+			Transparency = 0.2,
+		}):Play()
+	end)
+
+	leaveBtn.MouseLeave:Connect(function()
+		TweenService:Create(leaveBtn, TweenInfo.new(0.15), {
+			BackgroundColor3 = Constants.THEME.COLOR_BACKGROUND_DARK,
+			TextColor3 = Constants.THEME.COLOR_TEXT_MUTED,
+		}):Play()
+		TweenService:Create(leaveStroke, TweenInfo.new(0.15), {
+			Color = Constants.THEME.COLOR_PANEL_BORDER,
+			Transparency = 0.5,
+		}):Play()
+	end)
+
+	leaveBtn.Activated:Connect(function()
+		print("[ObjectiveController] State change: Player requested RETURN TO MENU from Objective HUD.")
+		task.spawn(function()
+			local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+			if remotesFolder then
+				local leaveFn = remotesFolder:FindFirstChild("LeaveChapter") :: RemoteFunction?
+				if leaveFn then
+					pcall(function()
+						leaveFn:InvokeServer()
+					end)
+				end
+			end
+		end)
+		local MenuController = require(script.Parent:WaitForChild("MenuController"))
+		MenuController:ReturnToMenu()
+	end)
 
 	hudFrame = frame
 	screenGui = gui
@@ -144,6 +208,28 @@ end
 
 function ObjectiveController:Start()
 	print("[ObjectiveController] Started.")
+
+	local UserInputService = game:GetService("UserInputService")
+	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+		if not gameProcessed and (input.KeyCode == Enum.KeyCode.M) then
+			if isVisible then
+				print("[ObjectiveController] M key pressed -> returning to menu.")
+				task.spawn(function()
+					local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+					if remotesFolder then
+						local leaveFn = remotesFolder:FindFirstChild("LeaveChapter") :: RemoteFunction?
+						if leaveFn then
+							pcall(function()
+								leaveFn:InvokeServer()
+							end)
+						end
+					end
+				end)
+				local MenuController = require(script.Parent:WaitForChild("MenuController"))
+				MenuController:ReturnToMenu()
+			end
+		end
+	end)
 end
 
 --[[
@@ -163,8 +249,8 @@ function ObjectiveController:DisplayObjective(description: string, index: number
 	isVisible = true
 
 	-- Subtle pulse animation on new objective
-	local origSize = UDim2.new(0, 360, 0, 64)
-	hudFrame.Size = UDim2.new(0, 370, 0, 68)
+	local origSize = UDim2.new(0, 360, 0, 92)
+	hudFrame.Size = UDim2.new(0, 370, 0, 96)
 	TweenService:Create(hudFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		Size = origSize,
 	}):Play()
@@ -188,3 +274,4 @@ function ObjectiveController:IsVisible(): boolean
 end
 
 return ObjectiveController
+

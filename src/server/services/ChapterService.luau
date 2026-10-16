@@ -37,6 +37,7 @@ local characterRespawnConns: { [number]: RBXScriptConnection } = {}
 
 -- Remotes
 local playChapterFunction: RemoteFunction
+local leaveChapterFunction: RemoteFunction
 local chapterLifecycleEvent: RemoteEvent
 
 --[[
@@ -55,6 +56,13 @@ local function ensureRemotes()
 		playChapterFunction = Instance.new("RemoteFunction")
 		playChapterFunction.Name = "PlayChapter"
 		playChapterFunction.Parent = folder
+	end
+
+	leaveChapterFunction = folder:FindFirstChild("LeaveChapter") :: RemoteFunction
+	if not leaveChapterFunction then
+		leaveChapterFunction = Instance.new("RemoteFunction")
+		leaveChapterFunction.Name = "LeaveChapter"
+		leaveChapterFunction.Parent = folder
 	end
 
 	chapterLifecycleEvent = folder:FindFirstChild("ChapterLifecycle") :: RemoteEvent
@@ -89,7 +97,12 @@ function ChapterService:Start()
 		return self:PlayChapter(player, chapterId)
 	end
 
-	-- 2. Cleanup on player disconnect
+	-- 2. Bind RemoteFunction for leaving/aborting a chapter
+	leaveChapterFunction.OnServerInvoke = function(player: Player)
+		return self:LeaveChapter(player)
+	end
+
+	-- 3. Cleanup on player disconnect
 	Players.PlayerRemoving:Connect(function(player: Player)
 		self:UnloadChapter(player)
 	end)
@@ -101,6 +114,7 @@ end
 	- Guards against double-starting: if already loading or running, ignores the request.
 	- Validates that the player has unlocked the requested chapter.
 	- Coordinates map loading, character spawning, checkpoint setup, and objective launch.
+	- Cleanly rolls back map and character if loading fails partway through.
 --]]
 function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 	local userId = player.UserId
@@ -142,61 +156,99 @@ function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 		Title = chapterInfo.title,
 	})
 
-	-- 5. Load map geometry from ServerStorage (or procedural placeholder)
-	MapManager.LoadMap(chapterId)
+	local loadOk, loadErr = pcall(function()
+		-- 5. Load map geometry from ServerStorage (or procedural placeholder)
+		MapManager.LoadMap(chapterId)
 
-	-- 6. Retrieve data-driven chapter configuration
-	local chapterConfig = ChapterRegistry.GetConfig(chapterId)
+		-- 6. Retrieve data-driven chapter configuration
+		local chapterConfig = ChapterRegistry.GetConfig(chapterId)
 
-	-- 7. Initialize subsystem managers
-	CheckpointManager.Init(chapterConfig)
-	DialogueManager.Init(chapterConfig, saveService)
+		-- 7. Initialize subsystem managers
+		CheckpointManager.Init(chapterConfig)
+		DialogueManager.Init(chapterConfig, saveService)
 
-	-- 8. Spawn player character
-	-- Since Players.CharacterAutoLoads = false, we manually call LoadCharacter here
-	local ok, err = pcall(function()
-		player:LoadCharacter()
-	end)
-	if not ok then
-		warn(string.format("[ChapterService] Failed to load character for %s: %s", player.Name, tostring(err)))
-	end
-
-	-- Teleport character to initial chapter spawn / checkpoint
-	task.wait(0.2)
-	CheckpointManager.TeleportToCheckpoint(player)
-
-	-- 9. Setup respawn handler: if player dies during chapter, respawn at last checkpoint
-	if characterRespawnConns[userId] then
-		characterRespawnConns[userId]:Disconnect()
-	end
-
-	characterRespawnConns[userId] = player.CharacterAdded:Connect(function(_newChar)
-		task.wait(0.15)
-		if activeChapters[userId] == chapterId then
-			print(string.format("[ChapterService] Respawning %s at last checkpoint with objectives restored.", player.Name))
-			CheckpointManager.TeleportToCheckpoint(player)
-			ObjectiveManager.RestoreCurrentObjective(player)
+		-- 8. Spawn player character
+		-- Since Players.CharacterAutoLoads = false, we manually call LoadCharacter here
+		local ok, err = pcall(function()
+			player:LoadCharacter()
+		end)
+		if not ok then
+			error(string.format("Failed to load character: %s", tostring(err)))
 		end
+
+		-- Teleport character to initial chapter spawn / checkpoint
+		task.wait(0.2)
+		CheckpointManager.TeleportToCheckpoint(player)
+
+		-- 9. Setup respawn handler: if player dies during chapter, respawn at last checkpoint
+		if characterRespawnConns[userId] then
+			characterRespawnConns[userId]:Disconnect()
+		end
+
+		characterRespawnConns[userId] = player.CharacterAdded:Connect(function(_newChar)
+			task.wait(0.15)
+			if activeChapters[userId] == chapterId then
+				print(string.format("[ChapterService] Respawning %s at last checkpoint with objectives restored.", player.Name))
+				CheckpointManager.TeleportToCheckpoint(player)
+				ObjectiveManager.RestoreCurrentObjective(player)
+			end
+		end)
+
+		-- 10. Update tracking states
+		activeChapters[userId] = chapterId
+		isChapterLoading[userId] = nil
+
+		-- 11. Notify client that chapter is now running (hides loading screen, hides main menu, enables camera)
+		chapterLifecycleEvent:FireClient(player, {
+			State = "Playing",
+			ChapterId = chapterId,
+			Title = chapterInfo.title,
+		})
+
+		-- 12. Launch server-validated objective progression
+		ObjectiveManager.Start(player, chapterConfig, function()
+			self:CompleteChapter(player, chapterId)
+		end)
 	end)
 
-	-- 10. Update tracking states
-	activeChapters[userId] = chapterId
-	isChapterLoading[userId] = nil
-
-	-- 11. Notify client that chapter is now running (hides loading screen, hides main menu, enables camera)
-	chapterLifecycleEvent:FireClient(player, {
-		State = "Playing",
-		ChapterId = chapterId,
-		Title = chapterInfo.title,
-	})
-
-	-- 12. Launch server-validated objective progression
-	ObjectiveManager.Start(player, chapterConfig, function()
-		self:CompleteChapter(player, chapterId)
-	end)
+	if not loadOk then
+		warn(string.format("[ChapterService] Load sequence failed for Chapter %d for %s: %s. Cleaning up map and character...",
+			chapterId, player.Name, tostring(loadErr)))
+		self:UnloadChapter(player)
+		activeChapters[userId] = nil
+		isChapterLoading[userId] = nil
+		return false
+	end
 
 	print(string.format("[ChapterService] Chapter %d ('%s') successfully launched for %s.",
 		chapterId, chapterInfo.title, player.Name))
+	return true
+end
+
+--[[
+	Allows a player to abort and leave a running chapter session:
+	- Unloads chapter map and destroys player character
+	- Resets chapter tracking and double-start guards
+	- Explicitly does NOT save completion or progress flags
+	- Fires ReturnedToMenu lifecycle state to client
+--]]
+function ChapterService:LeaveChapter(player: Player): boolean
+	local userId = player.UserId
+	print(string.format("[ChapterService] Player %s requested to LEAVE chapter (abort mission).", player.Name))
+
+	-- 1. Unload map and cleanup chapter session
+	self:UnloadChapter(player)
+
+	-- 2. Reset double-start guard and chapter state
+	activeChapters[userId] = nil
+	isChapterLoading[userId] = nil
+
+	-- 3. Notify client that it returned to menu
+	chapterLifecycleEvent:FireClient(player, {
+		State = "ReturnedToMenu",
+	})
+
+	print(string.format("[ChapterService] Player %s cleanly left chapter session without saving completion.", player.Name))
 	return true
 end
 

@@ -93,6 +93,10 @@ local optionsViewInstance: any = nil
 local creditsViewInstance: any = nil
 local chapterSelectViewInstance: any = nil
 local menuGui: ScreenGui? = nil
+local fadeGui: ScreenGui? = nil
+local fadeFrame: Frame? = nil
+local isEnteringGameplay = false
+local isReturningToMenu = false
 local cameraTypeConn: RBXScriptConnection? = nil
 local characterAddedConn: RBXScriptConnection? = nil
 local menuSound: Sound? = nil
@@ -117,6 +121,68 @@ local instancePropCache: { [Instance]: { [string]: number } } = {}
 local inputBeganConn: RBXScriptConnection? = nil
 local openChapterSelect: () -> ()
 local returnToMainMenu: () -> ()
+
+--[[
+	Full-screen black fade overlay (DisplayOrder = 100)
+	Provides cinematic, glitch-free transitions between Menu and Gameplay states.
+--]]
+local function ensureFadeGui(): Frame
+	if fadeFrame and fadeGui and fadeGui.Parent then
+		return fadeFrame
+	end
+
+	local playerGui = player:WaitForChild("PlayerGui", 10)
+	if not playerGui then
+		error("[MenuController] PlayerGui not available for FadeGui")
+	end
+
+	local existing = playerGui:FindFirstChild("MenuFadeGui")
+	if existing then existing:Destroy() end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "MenuFadeGui"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 100
+	gui.IgnoreGuiInset = true
+	gui.Enabled = true
+	gui.Parent = playerGui
+
+	local frame = Instance.new("Frame")
+	frame.Name = "FadeFrame"
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.Position = UDim2.fromScale(0, 0)
+	frame.BackgroundColor3 = Color3.new(0, 0, 0)
+	frame.BackgroundTransparency = 1
+	frame.BorderSizePixel = 0
+	frame.ZIndex = 100
+	frame.Parent = gui
+
+	fadeGui = gui
+	fadeFrame = frame
+	return frame
+end
+
+local function fadeToBlack(duration: number?): Tween
+	local frame = ensureFadeGui()
+	local d = duration or 0.4
+	local tw = TweenService:Create(frame, TweenInfo.new(d, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		BackgroundTransparency = 0,
+	})
+	tw:Play()
+	tw.Completed:Wait()
+	return tw
+end
+
+local function fadeInFromBlack(duration: number?): Tween
+	local frame = ensureFadeGui()
+	local d = duration or 0.4
+	local tw = TweenService:Create(frame, TweenInfo.new(d, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		BackgroundTransparency = 1,
+	})
+	tw:Play()
+	tw.Completed:Wait()
+	return tw
+end
 
 print("[MenuController] Module loaded successfully.")
 
@@ -747,8 +813,39 @@ function MenuController:FadeMusic(fadeIn: boolean)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- Camera Pan (Strictly facing MenuCameraTarget -- Never the sky)
+-- Camera Pan & Gameplay Lifecycle Architecture
 -- ─────────────────────────────────────────────────────────────────────────────
+
+--[[
+	=============================================================================
+	CAMERA CONTROL ARCHITECTURE & LIFECYCLE STAGES
+	=============================================================================
+	STAGE 1: MAIN MENU & CHAPTER SELECT (Scripted Cinematic Drift)
+	- Camera is set to Enum.CameraType.Scriptable.
+	- Camera CFrame is controlled entirely by MenuController:StartCameraPan().
+	- Circularly tweens along waypoints defined in workspace.MenuCameraPath.
+	- CFrame strictly faces workspace.MenuCameraTarget at all times (never the sky).
+	- cameraTypeConn and characterAddedConn ensure CameraType cannot be hijacked
+	  or reset while the menu interface is active.
+
+	STAGE 2: GAMEPLAY HANDOFF (Custom Player / Character Camera)
+	- Triggered by MenuController:EnterGameplay().
+	- isDrifting is set to false; active camera tweens are cancelled.
+	- cameraTypeConn and characterAddedConn are explicitly disconnected so the
+	  script never touches or forces the camera during gameplay.
+	- The controller yields until the player's Character and Humanoid are spawned.
+	- camera.CameraType is switched to Enum.CameraType.Custom, and camera.CameraSubject
+	  is assigned to the spawned player's Humanoid.
+	- Control is cleanly handed over to Roblox's default PlayerScripts camera controllers.
+
+	STAGE 3: RETURN TO MENU (Cinematic Drift Restoration)
+	- Triggered by MenuController:ReturnToMenu() upon chapter completion or mission abort.
+	- Gameplay UI is hidden, MenuGui is re-enabled, and camera drift is restarted.
+	- camera.CameraType is set back to Enum.CameraType.Scriptable.
+	- Waypoint drift resumes facing MenuCameraTarget, and character connections are
+	  re-bound to protect the menu camera against respawn interference.
+	=============================================================================
+--]]
 
 function MenuController:StartCameraPan()
 	if isDrifting then return end
@@ -854,16 +951,186 @@ function MenuController:StopCameraPan()
 		currentActiveCameraTween:Cancel()
 		currentActiveCameraTween = nil
 	end
-	if cameraTypeConn then cameraTypeConn:Disconnect(); cameraTypeConn = nil end
-	if characterAddedConn then characterAddedConn:Disconnect(); characterAddedConn = nil end
+	if cameraTypeConn then
+		cameraTypeConn:Disconnect()
+		cameraTypeConn = nil
+	end
+	if characterAddedConn then
+		characterAddedConn:Disconnect()
+		characterAddedConn = nil
+	end
 
+	camera = workspace.CurrentCamera or camera
 	camera.CameraType = Enum.CameraType.Custom
 	local char = player.Character
 	if char then
 		local hum = char:FindFirstChildOfClass("Humanoid")
 		if hum then camera.CameraSubject = hum end
 	end
-	print("[MenuController] Camera restored to Custom.")
+	print("[MenuController] Camera drift stopped and connections severed. Camera set to Custom.")
+end
+
+--[[
+	Transitions the client cleanly from the menu into active gameplay:
+	- Fades screen to solid black (0.4s) to conceal map loading and player spawning
+	- Sets Visible = false on all menu view frames (MainMenuFrame, ChapterSelectFrame, etc.)
+	- Stops camera drift completely and disconnects all menu camera hooks
+	- Waits for player character and Humanoid (up to 5s timeout)
+	- Binds camera.CameraType = Custom and camera.CameraSubject = Humanoid
+	- Enables CoreGuis, default controls, and restores mouse behavior
+	- Removes any temporary menu Lighting effects (BlurEffect, DepthOfFieldEffect)
+	- Disables MenuGui (Enabled = false) to prevent input interception and rendering
+	- Fades back in from black (0.4s)
+--]]
+function MenuController:EnterGameplay()
+	if isEnteringGameplay then
+		warn("[MenuController] EnterGameplay() already in progress; ignoring duplicate invocation.")
+		return
+	end
+	isEnteringGameplay = true
+	print("[MenuController] State change: Entering gameplay state (EnterGameplay)...")
+
+	-- 1. Fade to black
+	fadeToBlack(0.4)
+
+	-- 2. Hide all menu view frames
+	if mainViewInstance then
+		cancelScreenTween(mainViewInstance.Frame)
+		mainViewInstance:Hide()
+	end
+	if chapterSelectViewInstance then
+		cancelScreenTween(chapterSelectViewInstance.Frame)
+		chapterSelectViewInstance:ResetPlayButton()
+		chapterSelectViewInstance:Hide()
+	end
+	if optionsViewInstance then optionsViewInstance:Hide() end
+	if creditsViewInstance then creditsViewInstance:Hide() end
+
+	isMenuOpen = false
+	isChapterSelectOpen = false
+	isTransitioning = false
+
+	-- 3. Stop camera drift script completely
+	self:StopCameraPan()
+
+	-- 4. Wait for player character and Humanoid (timeout 5s)
+	local char = player.Character
+	if not char then
+		local startWait = os.clock()
+		while not char and (os.clock() - startWait) < 5 do
+			char = player.Character
+			if not char then
+				task.wait(0.05)
+			end
+		end
+	end
+
+	local humanoid: Humanoid? = nil
+	if char then
+		humanoid = char:WaitForChild("Humanoid", 5) :: Humanoid?
+	end
+
+	-- 5. Restore camera to custom player control
+	camera = workspace.CurrentCamera or camera
+	camera.CameraType = Enum.CameraType.Custom
+	if humanoid then
+		camera.CameraSubject = humanoid
+		print(string.format("[MenuController] CameraSubject bound to Humanoid of %s.", char and char.Name or "Character"))
+	else
+		warn("[MenuController] Humanoid not found within 5s; camera set to Custom without subject.")
+	end
+
+	-- 6. Enable default controls, restore CoreGuis, restore mouse
+	setCoreGuiEnabled(true)
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	UserInputService.MouseIconEnabled = true
+
+	-- 7. Remove any menu blur or depth of field in Lighting
+	local Lighting = game:GetService("Lighting")
+	for _, child in ipairs(Lighting:GetChildren()) do
+		if (child:IsA("BlurEffect") or child:IsA("DepthOfFieldEffect")) and child.Name:find("Menu") then
+			child:Destroy()
+		end
+	end
+
+	-- 8. Stop menu audio
+	self:FadeMusic(false)
+
+	-- 9. Disable MenuGui (Enabled = false) so it doesn't consume input or draw
+	if menuGui then
+		menuGui.Enabled = false
+	end
+
+	-- 10. Fade back in from black
+	fadeInFromBlack(0.4)
+
+	isEnteringGameplay = false
+	print("[MenuController] State change: Gameplay active. Player controls and camera engaged.")
+end
+
+--[[
+	Transitions the client cleanly from active gameplay back to the main menu:
+	- Fades screen to solid black (0.4s) to conceal map teardown and character destruction
+	- Cleans up or disables gameplay UI (ObjectiveController, DialogueController)
+	- Re-enables MenuGui (Enabled = true), displays MainMenuFrame, and restarts camera drift
+	- Fades back in from black (0.4s)
+--]]
+function MenuController:ReturnToMenu()
+	if isReturningToMenu then
+		warn("[MenuController] ReturnToMenu() already in progress; ignoring duplicate invocation.")
+		return
+	end
+	isReturningToMenu = true
+	print("[MenuController] State change: Leaving gameplay, returning to main menu (ReturnToMenu)...")
+
+	-- 1. Fade to black
+	fadeToBlack(0.4)
+
+	-- 2. Clean up or disable any gameplay UI
+	local okObj, ObjectiveController = pcall(function()
+		return require(script.Parent:WaitForChild("ObjectiveController"))
+	end)
+	if okObj and ObjectiveController then
+		ObjectiveController:Hide()
+	end
+
+	local okDia, DialogueController = pcall(function()
+		return require(script.Parent:WaitForChild("DialogueController"))
+	end)
+	if okDia and DialogueController then
+		DialogueController:FinishDialogue()
+	end
+
+	-- 3. Enable MenuGui, show MainMenuFrame, reset camera drift
+	if menuGui then
+		menuGui.Enabled = true
+	end
+
+	if chapterSelectViewInstance then
+		chapterSelectViewInstance:ResetPlayButton()
+		chapterSelectViewInstance:Hide()
+	end
+	if optionsViewInstance then optionsViewInstance:Hide() end
+	if creditsViewInstance then creditsViewInstance:Hide() end
+
+	isMenuOpen = false
+	isChapterSelectOpen = false
+	isTransitioning = false
+
+	self:OpenMenu()
+
+	-- 4. Fade back in from black
+	fadeInFromBlack(0.4)
+
+	isReturningToMenu = false
+	print("[MenuController] State change: Returned to main menu successfully. Drift active.")
+end
+
+function MenuController:ResetChapterSelectPlayButton()
+	isTransitioning = false
+	if chapterSelectViewInstance then
+		chapterSelectViewInstance:ResetPlayButton()
+	end
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
