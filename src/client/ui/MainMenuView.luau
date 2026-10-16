@@ -8,6 +8,7 @@
 	- Zero-risk on-screen positioning and smooth transitions
 --]]
 
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared", 15) or error("[UI] ReplicatedStorage.Shared not found")
 local Constants = require(Shared:WaitForChild("Constants"))
@@ -233,24 +234,35 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 
 		if height <= 0 then return end
 
+		-- Query real top safe-area inset (Roblox top bar / dynamic island / notch)
+		local topInsetVector, _ = GuiService:GetGuiInset()
+		local topBarHeight = topInsetVector.Y
+
 		if height < 480 then
-			-- Compact Mobile Phone Mode (e.g. 360p, 375p iPhone SE, 390p iPhone 12)
-			contentPadding.PaddingTop = UDim.new(0, 14)
+			-- Compact Mobile Phone Mode (e.g. 360p, 375p iPhone SE, 390p iPhone 12/14/16)
+			local phoneTopMargin = 8
+			local effectiveTopPadding = topBarHeight + phoneTopMargin
+			contentPadding.PaddingTop = UDim.new(0, effectiveTopPadding)
 			contentPadding.PaddingBottom = UDim.new(0, 10)
-			contentPadding.PaddingLeft = UDim.new(0, math.clamp(math.floor(width * 0.05), 24, 48))
+			contentPadding.PaddingLeft = UDim.new(0, math.max(math.floor(topInsetVector.X + 16), math.clamp(math.floor(width * 0.05), 24, 48)))
 			contentPadding.PaddingRight = UDim.new(0, 20)
 
-			title.TextSize = 40
-			title.Size = UDim2.new(1, 0, 0, 42)
+			title.TextSize = 36
+			title.Size = UDim2.new(1, 0, 0, 38)
 			tagline.TextSize = 16
 			preheader.TextSize = 14
-			stackLayout.Padding = UDim.new(0, 8)
-			buttonLayout.Padding = UDim.new(0, 6)
+			stackLayout.Padding = UDim.new(0, 6)
+			buttonLayout.Padding = UDim.new(0, 4)
 			leftStack.Size = UDim2.new(0, math.clamp(math.floor(width * 0.42), 240, 300), 1, -22)
 			footer.TextSize = 13
+
+			print(string.format("[MainMenuView] Layout: Phone (%dx%d) | TopInset=%dpx + Margin=%dpx -> PaddingTop=%dpx",
+				width, height, topBarHeight, phoneTopMargin, effectiveTopPadding))
 		elseif height < 760 then
 			-- Tablet / Medium Viewport Mode (e.g. iPad, small window)
-			contentPadding.PaddingTop = UDim.new(0, 32)
+			local tabletTopMargin = 16
+			local effectiveTopPadding = topBarHeight + tabletTopMargin
+			contentPadding.PaddingTop = UDim.new(0, effectiveTopPadding)
 			contentPadding.PaddingBottom = UDim.new(0, 24)
 			contentPadding.PaddingLeft = UDim.new(0, 48)
 			contentPadding.PaddingRight = UDim.new(0, 32)
@@ -259,13 +271,18 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 			title.Size = UDim2.new(1, 0, 0, 52)
 			tagline.TextSize = 16
 			preheader.TextSize = 15
-			stackLayout.Padding = UDim.new(0, 18)
+			stackLayout.Padding = UDim.new(0, 16)
 			buttonLayout.Padding = UDim.new(0, 8)
 			leftStack.Size = UDim2.new(0, 280, 1, -28)
 			footer.TextSize = 14
+
+			print(string.format("[MainMenuView] Layout: Tablet (%dx%d) | TopInset=%dpx + Margin=%dpx -> PaddingTop=%dpx",
+				width, height, topBarHeight, tabletTopMargin, effectiveTopPadding))
 		else
 			-- Desktop / Large Display Mode (1080p, 1440p)
-			contentPadding.PaddingTop = UDim.new(0, 48)
+			local desktopTopMargin = 28
+			local effectiveTopPadding = topBarHeight + desktopTopMargin
+			contentPadding.PaddingTop = UDim.new(0, effectiveTopPadding)
 			contentPadding.PaddingBottom = UDim.new(0, 36)
 			contentPadding.PaddingLeft = UDim.new(0, 56)
 			contentPadding.PaddingRight = UDim.new(0, 36)
@@ -274,10 +291,13 @@ function MainMenuView.Create(parentGui: ScreenGui, callbacks: MainMenuViewCallba
 			title.Size = UDim2.new(1, 0, 0, 56)
 			tagline.TextSize = Constants.THEME.TEXT_SIZE_TAGLINE -- 16
 			preheader.TextSize = Constants.THEME.TEXT_SIZE_PREHEADER -- 15
-			stackLayout.Padding = UDim.new(0, 28)
+			stackLayout.Padding = UDim.new(0, 24)
 			buttonLayout.Padding = UDim.new(0, 10)
 			leftStack.Size = UDim2.new(0, 290, 1, -36)
 			footer.TextSize = 14
+
+			print(string.format("[MainMenuView] Layout: Desktop (%dx%d) | TopInset=%dpx + Margin=%dpx -> PaddingTop=%dpx",
+				width, height, topBarHeight, desktopTopMargin, effectiveTopPadding))
 		end
 	end
 

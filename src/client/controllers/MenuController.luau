@@ -12,25 +12,36 @@ print("[MenuController] Module loading...")
 
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
+local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
--- Helper to safely toggle Roblox core top bar buttons with retry for engine initialization
+-- Note: Roblox's core top bar (logo + hamburger) CANNOT be hidden; only game-specific
+-- overlays (Chat, PlayerList, Backpack, EmotesMenu) can be toggled.
+-- IgnoreGuiInset = true is kept on MenuGui so the background is full-bleed behind the bar.
+-- Content text is protected by explicit top-safe-area padding (see MainMenuView).
+local HIDEABLE_CORE_GUI_TYPES = {
+	Enum.CoreGuiType.Chat,
+	Enum.CoreGuiType.PlayerList,
+	Enum.CoreGuiType.Backpack,
+	Enum.CoreGuiType.EmotesMenu,
+}
+
 local function setCoreGuiEnabled(enabled: boolean)
 	task.spawn(function()
-		local attempts = 0
-		while attempts < 15 do
-			local ok = pcall(function()
-				StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, enabled)
-			end)
-			if ok then
-				print(string.format("[MenuController] StarterGui:SetCoreGuiEnabled(All, %s) succeeded.", tostring(enabled)))
-				break
+		for _, guiType in ipairs(HIDEABLE_CORE_GUI_TYPES) do
+			local attempts = 0
+			while attempts < 15 do
+				local ok = pcall(function()
+					StarterGui:SetCoreGuiEnabled(guiType, enabled)
+				end)
+				if ok then break end
+				attempts += 1
+				task.wait(0.2)
 			end
-			attempts += 1
-			task.wait(0.2)
 		end
+		print(string.format("[MenuController] Game overlays (Chat/PlayerList/Backpack/EmotesMenu) enabled=%s.", tostring(enabled)))
 	end)
 end
 
@@ -159,12 +170,19 @@ function MenuController:Start()
 	print("[MenuController] Opening main menu...")
 	self:OpenMenu()
 
-	-- 5. Diagnostic Prints (as requested in A.1 & A.2)
-	print(string.format("[MenuController] ScreenGui Name: %s, Parent: %s, Enabled: %s, DisplayOrder: %d",
+	-- 5. Diagnostic Prints
+	local topInset, bottomInset = GuiService:GetGuiInset()
+	print(string.format("[MenuController] GuiService:GetGuiInset() -> TopLeft: %s (Top=%dpx), BottomRight: %s",
+		tostring(topInset),
+		topInset.Y,
+		tostring(bottomInset)
+	))
+	print(string.format("[MenuController] ScreenGui Name: %s, Parent: %s, Enabled: %s, DisplayOrder: %d, IgnoreGuiInset: %s",
 		menuGui.Name,
 		menuGui.Parent and menuGui.Parent.Name or "nil",
 		tostring(menuGui.Enabled),
-		menuGui.DisplayOrder
+		menuGui.DisplayOrder,
+		tostring(menuGui.IgnoreGuiInset)
 	))
 
 	task.defer(function()
