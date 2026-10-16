@@ -19,9 +19,56 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared", 15) or error("[UI] ReplicatedStorage.Shared not found")
 local Constants = require(Shared:WaitForChild("Constants"))
+local Remotes = require(Shared:WaitForChild("Remotes"))
 local ChapterData = require(Shared:WaitForChild("ChapterData"))
 local Theme = require(script.Parent:WaitForChild("Theme"))
 local Button = require(script.Parent:WaitForChild("Button"))
+
+--[[
+	Queries the GetProgress RemoteFunction on the server to retrieve unlocked chapters.
+	- Chapter 1 must ALWAYS be unlocked.
+	- If the call fails or takes more than 3 seconds, falls back to Chapter 1 only without erroring.
+--]]
+local function fetchUnlockedChapters(): { [number]: boolean }
+	local unlockedMap: { [number]: boolean } = { [1] = true }
+
+	local ok, remote = pcall(function()
+		return Remotes.GetRemoteFunction(Constants.REMOTES.GET_PROGRESS)
+	end)
+
+	if not ok or not remote then
+		return unlockedMap
+	end
+
+	local completed = false
+	local progressData: any = nil
+
+	task.spawn(function()
+		local invokeOk, res = pcall(function()
+			return remote:InvokeServer()
+		end)
+		if invokeOk and typeof(res) == "table" then
+			progressData = res
+		end
+		completed = true
+	end)
+
+	local elapsed = 0
+	while not completed and elapsed < 3.0 do
+		elapsed += task.wait(0.05)
+	end
+
+	if progressData and typeof(progressData.unlockedChapters) == "table" then
+		for _, chapterId in ipairs(progressData.unlockedChapters) do
+			if typeof(chapterId) == "number" then
+				unlockedMap[chapterId] = true
+			end
+		end
+	end
+
+	unlockedMap[1] = true -- Rule: Chapter 1 is always unlocked
+	return unlockedMap
+end
 
 local ChapterSelectView = {}
 ChapterSelectView.__index = ChapterSelectView
@@ -40,6 +87,7 @@ export type ChapterSelectViewInstance = {
 	ResetPlayButton: (self: ChapterSelectViewInstance) -> (),
 	Destroy: (self: ChapterSelectViewInstance) -> (),
 	SelectChapter: (self: ChapterSelectViewInstance, chapterId: number) -> (),
+	RefreshUnlockedChapters: ((self: ChapterSelectViewInstance) -> ())?,
 }
 
 function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelectCallbacks): ChapterSelectViewInstance
@@ -372,6 +420,8 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		Chapter: any,
 		IsUnlocked: boolean,
 		Index: number,
+		UnlockedContainer: Frame,
+		QuestionMark: TextLabel,
 	}
 
 	local cardElements: { [number]: CardViewElements } = {}
@@ -465,11 +515,61 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		end
 	end
 
-	for index, chapter in ipairs(allChapters) do
-		local isUnlocked = if callbacks.IsChapterUnlocked
-			then callbacks.IsChapterUnlocked(chapter.id)
-			else (chapter.unlockedByDefault == true)
+	--[[
+		Updates an individual card's unlocked visual presentation without re-creating GUI instances.
+		- If unlocked: shows thumbnail/placeholder graphic, enables primary text, active selection styling.
+		- If locked: shows large '?' symbol, muted text, and card shake feedback on click.
+	--]]
+	local function setCardUnlockedState(chapterId: number, isUnlocked: boolean)
+		local el = cardElements[chapterId]
+		if not el then return end
 
+		el.IsUnlocked = isUnlocked
+		el.ThumbnailFrame.BackgroundTransparency = isUnlocked and 0.1 or 0.55
+		el.UnlockedContainer.Visible = isUnlocked
+		el.QuestionMark.Visible = not isUnlocked
+
+		if isUnlocked then
+			if selectedChapterId == chapterId then
+				el.Stroke.Color = Constants.THEME.COLOR_ACCENT
+				el.Stroke.Thickness = 2
+				el.Label.TextColor3 = Constants.THEME.COLOR_ACCENT
+				el.Indicator.BackgroundTransparency = 0
+			else
+				el.Stroke.Color = Constants.THEME.COLOR_PANEL_BORDER
+				el.Stroke.Thickness = 1
+				el.Label.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
+				el.Indicator.BackgroundTransparency = 1
+			end
+		else
+			el.Stroke.Color = Constants.THEME.COLOR_PANEL_BORDER
+			el.Stroke.Thickness = 1
+			el.Label.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
+			el.Indicator.BackgroundTransparency = 1
+		end
+	end
+
+	--[[
+		Queries unlocked chapters from GetProgress RemoteFunction and updates all carousel cards.
+		Guarantees Chapter 1 is always unlocked.
+	--]]
+	local function refreshUnlockedCards()
+		local unlockedMap = fetchUnlockedChapters()
+		for _, chapter in ipairs(allChapters) do
+			local isUnlocked = (chapter.id == 1) or (unlockedMap[chapter.id] == true)
+			if callbacks.IsChapterUnlocked then
+				isUnlocked = isUnlocked or callbacks.IsChapterUnlocked(chapter.id)
+			end
+			setCardUnlockedState(chapter.id, isUnlocked)
+		end
+		-- Keep selection on a valid unlocked card
+		local current = cardElements[selectedChapterId]
+		if not current or not current.IsUnlocked then
+			selectChapter(1, true)
+		end
+	end
+
+	for index, chapter in ipairs(allChapters) do
 		local card = Instance.new("TextButton")
 		card.Name = string.format("ChapterCard_%d", chapter.id)
 		card.LayoutOrder = index
@@ -492,12 +592,67 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		thumbnailFrame.Size = UDim2.new(1, 0, 0, 140)
 		thumbnailFrame.Position = UDim2.new(0, 0, 0, 0)
 		thumbnailFrame.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
-		thumbnailFrame.BackgroundTransparency = isUnlocked and 0.1 or 0.55
+		thumbnailFrame.BackgroundTransparency = 0.55
 		thumbnailFrame.ClipsDescendants = true
 		thumbnailFrame.ZIndex = 24
 		thumbnailFrame.Parent = card
 		Theme.CreateCorner(thumbnailFrame, UDim.new(0, 4))
 		local cardStroke = Theme.CreateStroke(thumbnailFrame, Constants.THEME.COLOR_PANEL_BORDER, 1)
+
+		-- Unlocked graphic container
+		local unlockedContainer = Instance.new("Frame")
+		unlockedContainer.Name = "UnlockedContainer"
+		unlockedContainer.Size = UDim2.fromScale(1, 1)
+		unlockedContainer.BackgroundTransparency = 1
+		unlockedContainer.ZIndex = 24
+		unlockedContainer.Visible = false
+		unlockedContainer.Parent = thumbnailFrame
+
+		if chapter.thumbnailId and chapter.thumbnailId ~= "rbxassetid://0" and #chapter.thumbnailId > 0 then
+			local thumbImg = Instance.new("ImageLabel")
+			thumbImg.Name = "ThumbnailImage"
+			thumbImg.Size = UDim2.fromScale(1, 1)
+			thumbImg.BackgroundTransparency = 1
+			thumbImg.ScaleType = Enum.ScaleType.Crop
+			thumbImg.Image = chapter.thumbnailId
+			thumbImg.ZIndex = 24
+			thumbImg.Parent = unlockedContainer
+		else
+			-- Atmospheric placeholder graphic matching sketch
+			local placeholderBg = Instance.new("Frame")
+			placeholderBg.Name = "PlaceholderBg"
+			placeholderBg.Size = UDim2.fromScale(1, 1)
+			placeholderBg.BackgroundColor3 = Color3.fromRGB(22, 32, 29)
+			placeholderBg.BackgroundTransparency = 0.2
+			placeholderBg.ZIndex = 24
+			placeholderBg.Parent = unlockedContainer
+
+			local stencilTag = Instance.new("TextLabel")
+			stencilTag.Name = "StencilTag"
+			stencilTag.Size = UDim2.new(1, -20, 0, 24)
+			stencilTag.Position = UDim2.new(0, 10, 0.5, -12)
+			stencilTag.BackgroundTransparency = 1
+			stencilTag.Font = Constants.THEME.FONT_PREHEADER
+			stencilTag.TextSize = 12
+			stencilTag.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
+			stencilTag.Text = "[RECORD ARCHIVE // FIELD SCENE]"
+			stencilTag.ZIndex = 24
+			stencilTag.Parent = placeholderBg
+		end
+
+		-- Locked visual container (Question Mark)
+		local questionMark = Instance.new("TextLabel")
+		questionMark.Name = "QuestionMark"
+		questionMark.Size = UDim2.fromScale(1, 1)
+		questionMark.BackgroundTransparency = 1
+		questionMark.Font = Constants.THEME.FONT_TITLE
+		questionMark.TextSize = 54
+		questionMark.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
+		questionMark.TextTransparency = 0.4
+		questionMark.Text = "?"
+		questionMark.ZIndex = 24
+		questionMark.Visible = true
+		questionMark.Parent = thumbnailFrame
 
 		local label = Instance.new("TextLabel")
 		label.Name = "ChapterLabel"
@@ -507,6 +662,8 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		label.Font = Constants.THEME.FONT_BUTTON
 		label.TextSize = 18
 		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Text = string.upper(chapter.title)
+		label.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
 		label.ZIndex = 24
 		label.Parent = card
 
@@ -520,96 +677,57 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		indicator.ZIndex = 24
 		indicator.Parent = card
 
-		if isUnlocked then
-			label.Text = string.upper(chapter.title)
-			label.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
-
-			if chapter.thumbnailId and chapter.thumbnailId ~= "rbxassetid://0" and #chapter.thumbnailId > 0 then
-				local thumbImg = Instance.new("ImageLabel")
-				thumbImg.Name = "ThumbnailImage"
-				thumbImg.Size = UDim2.fromScale(1, 1)
-				thumbImg.BackgroundTransparency = 1
-				thumbImg.ScaleType = Enum.ScaleType.Crop
-				thumbImg.Image = chapter.thumbnailId
-				thumbImg.ZIndex = 24
-				thumbImg.Parent = thumbnailFrame
+		-- Subtle hover feedback for unlocked cards
+		card.MouseEnter:Connect(function()
+			local el = cardElements[chapter.id]
+			if not el or not el.IsUnlocked then return end
+			if selectedChapterId ~= chapter.id then
+				Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+				Theme.Tween(thumbnailFrame, { BackgroundColor3 = Color3.fromRGB(24, 34, 30) }, 0.15)
+				Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_BUTTON_HOVER_TEXT }, 0.15)
 			else
-				-- Atmospheric placeholder graphic matching sketch
-				local placeholderBg = Instance.new("Frame")
-				placeholderBg.Size = UDim2.fromScale(1, 1)
-				placeholderBg.BackgroundColor3 = Color3.fromRGB(22, 32, 29)
-				placeholderBg.BackgroundTransparency = 0.2
-				placeholderBg.ZIndex = 24
-				placeholderBg.Parent = thumbnailFrame
-
-				local stencilTag = Instance.new("TextLabel")
-				stencilTag.Size = UDim2.new(1, -20, 0, 24)
-				stencilTag.Position = UDim2.new(0, 10, 0.5, -12)
-				stencilTag.BackgroundTransparency = 1
-				stencilTag.Font = Constants.THEME.FONT_PREHEADER
-				stencilTag.TextSize = 12
-				stencilTag.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
-				stencilTag.Text = "[RECORD ARCHIVE // FIELD SCENE]"
-				stencilTag.ZIndex = 24
-				stencilTag.Parent = placeholderBg
+				Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_ACCENT_HOVER }, 0.15)
+				Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_ACCENT_HOVER }, 0.15)
 			end
+		end)
 
-			-- Subtle hover feedback for unlocked card
-			card.MouseEnter:Connect(function()
-				if selectedChapterId ~= chapter.id then
-					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
-					Theme.Tween(thumbnailFrame, { BackgroundColor3 = Color3.fromRGB(24, 34, 30) }, 0.15)
-					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_BUTTON_HOVER_TEXT }, 0.15)
-				else
-					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_ACCENT_HOVER }, 0.15)
-					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_ACCENT_HOVER }, 0.15)
-				end
-			end)
+		card.MouseLeave:Connect(function()
+			local el = cardElements[chapter.id]
+			if not el or not el.IsUnlocked then return end
+			if selectedChapterId ~= chapter.id then
+				Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+				Theme.Tween(thumbnailFrame, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG }, 0.15)
+				Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY }, 0.15)
+			else
+				Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_ACCENT }, 0.15)
+				Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_ACCENT }, 0.15)
+			end
+		end)
 
-			card.MouseLeave:Connect(function()
-				if selectedChapterId ~= chapter.id then
-					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
-					Theme.Tween(thumbnailFrame, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG }, 0.15)
-					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY }, 0.15)
-				else
-					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_ACCENT }, 0.15)
-					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_ACCENT }, 0.15)
-				end
-			end)
-
-			-- Subtle press feedback (2px tactile dip)
-			card.MouseButton1Down:Connect(function()
+		-- Subtle press feedback (2px tactile dip for unlocked cards)
+		card.MouseButton1Down:Connect(function()
+			local el = cardElements[chapter.id]
+			if el and el.IsUnlocked then
 				Theme.Tween(thumbnailFrame, { Position = UDim2.new(0, 0, 0, 2) }, 0.05)
-			end)
+			end
+		end)
 
-			card.MouseButton1Up:Connect(function()
+		card.MouseButton1Up:Connect(function()
+			local el = cardElements[chapter.id]
+			if el and el.IsUnlocked then
 				Theme.Tween(thumbnailFrame, { Position = UDim2.new(0, 0, 0, 0) }, 0.08)
-			end)
+			end
+		end)
 
-			card.Activated:Connect(function()
+		-- Click activation: unlocked selects chapter, locked plays subtle rejection shake
+		card.Activated:Connect(function()
+			local el = cardElements[chapter.id]
+			if el and el.IsUnlocked then
 				selectChapter(chapter.id)
-			end)
-		else
-			-- Locked Card: Greyed out, large '?', chapter number only, NO description or title
-			label.Text = string.upper(chapter.title)
-			label.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
-
-			local questionMark = Instance.new("TextLabel")
-			questionMark.Name = "QuestionMark"
-			questionMark.Size = UDim2.fromScale(1, 1)
-			questionMark.BackgroundTransparency = 1
-			questionMark.Font = Constants.THEME.FONT_TITLE
-			questionMark.TextSize = 54
-			questionMark.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
-			questionMark.TextTransparency = 0.4
-			questionMark.Text = "?"
-			questionMark.ZIndex = 24
-			questionMark.Parent = thumbnailFrame
-
-			card.Activated:Connect(function()
+			else
 				shakeCard(card)
-			end)
-		end
+			end
+		end)
 
 		cardElements[chapter.id] = {
 			Card = card,
@@ -618,10 +736,26 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 			Label = label,
 			Indicator = indicator,
 			Chapter = chapter,
-			IsUnlocked = isUnlocked,
+			IsUnlocked = (chapter.id == 1),
 			Index = index,
+			UnlockedContainer = unlockedContainer,
+			QuestionMark = questionMark,
 		}
 	end
+
+	-- Initialize cards: Chapter 1 is always unlocked by default
+	for _, chapter in ipairs(allChapters) do
+		local isUnlocked = (chapter.id == 1)
+		if callbacks.IsChapterUnlocked then
+			isUnlocked = isUnlocked or callbacks.IsChapterUnlocked(chapter.id)
+		end
+		setCardUnlockedState(chapter.id, isUnlocked)
+	end
+
+	-- Fetch progress from server in background to unlock saved player progress
+	task.spawn(function()
+		refreshUnlockedCards()
+	end)
 
 	-- ─────────────────────────────────────────────────────────────────────────
 	-- Horizontal Scrolling Helpers & Dynamic Arrow Dimming
@@ -846,6 +980,9 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 			updateArrowStates()
 			scrollToCard(selectedChapterId, true)
 		end)
+		task.spawn(function()
+			refreshUnlockedCards()
+		end)
 	end
 
 	function selfObj:ResetPlayButton()
@@ -854,6 +991,12 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 
 	function selfObj:PrepareForShow()
 		prepareForShow()
+	end
+
+	function selfObj:RefreshUnlockedChapters()
+		task.spawn(function()
+			refreshUnlockedCards()
+		end)
 	end
 
 	function selfObj:Show()

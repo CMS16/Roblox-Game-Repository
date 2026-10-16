@@ -20,14 +20,16 @@ Constants.CHAPTER_STATUS = {
 	COMPLETED = "COMPLETED",
 }
 
--- Persistence & DataStores
+-- Persistence & DataStores (Phase 4)
 Constants.DATA_STORE_KEY = "SCP_SaveData_v1"
-Constants.DEFAULT_AUTOSAVE_INTERVAL = 120 -- seconds
+Constants.DEFAULT_AUTOSAVE_INTERVAL = 300 -- 5 minutes (in seconds)
+Constants.SAVE_COOLDOWN = 15              -- Cooldown between player saves (in seconds)
 
 -- Networking Remote Identifiers
 Constants.REMOTES = {
 	UPDATE_SETTINGS = "UpdateSettings", -- RemoteEvent: client -> server
 	GET_SETTINGS = "GetSettings",       -- RemoteFunction: client <-> server
+	GET_PROGRESS = "GetProgress",       -- RemoteFunction: client <-> server (Phase 4 player progress)
 }
 
 -- Centralized Theme Configuration

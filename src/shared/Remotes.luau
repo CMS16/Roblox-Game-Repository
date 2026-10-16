@@ -62,6 +62,13 @@ function Remotes.InitServer()
 		remoteFunction.Parent = folder
 	end
 
+	-- 3. RemoteFunction for querying player progress (unlocked chapters, completed chapters, choice flags)
+	if not folder:FindFirstChild(Constants.REMOTES.GET_PROGRESS) then
+		local progressFunction = Instance.new("RemoteFunction")
+		progressFunction.Name = Constants.REMOTES.GET_PROGRESS
+		progressFunction.Parent = folder
+	end
+
 	print("[Remotes] All server Remote instances initialized.")
 end
 

@@ -18,18 +18,18 @@ export type ChapterInfo = {
 	estimatedDurationMinutes: number,
 }
 
--- Player persistent save data structure
+-- Player persistent save data structure (Phase 4)
 export type PlayerSaveData = {
-	schemaVersion: number,
-	unlockedChapters: { [number]: boolean },
-	completedChapters: { [number]: boolean },
+	version: number,
+	unlockedChapters: { number },
+	completedChapters: { number },
 	choiceFlags: { [string]: any },
 	settings: {
 		MasterVolume: number,
 		MusicVolume: number,
 		SfxVolume: number,
-	},
-	lastPlayedTimestamp: number,
+	}?,
+	lastPlayedTimestamp: number?,
 }
 
 -- Choice prompt system types
