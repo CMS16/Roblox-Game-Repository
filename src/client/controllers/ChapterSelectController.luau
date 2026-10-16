@@ -21,6 +21,7 @@ local ChapterSelectController = {}
 ChapterSelectController.__index = ChapterSelectController
 
 local isOpen = false
+local isRequestingPlay = false
 
 function ChapterSelectController:Init()
 	print("[ChapterSelectController] Initializing...")
@@ -37,6 +38,7 @@ end
 function ChapterSelectController:OpenChapterSelect()
 	if isOpen then return end
 	isOpen = true
+	isRequestingPlay = false
 	print("[ChapterSelectController] Opened chapter select.")
 	self:RefreshCards()
 end
@@ -47,6 +49,7 @@ end
 function ChapterSelectController:CloseChapterSelect()
 	if not isOpen then return end
 	isOpen = false
+	isRequestingPlay = false
 	print("[ChapterSelectController] Closed chapter select.")
 end
 
@@ -63,6 +66,11 @@ end
 	Fires server request to load the selected chapter if unlocked.
 --]]
 function ChapterSelectController:SelectChapter(chapterId: number)
+	if isRequestingPlay then
+		print(string.format("[ChapterSelectController] Ignoring duplicate play request for Chapter %d (debounced)", chapterId))
+		return
+	end
+	isRequestingPlay = true
 	print(string.format("[ChapterSelectController] Requesting play for Chapter %d", chapterId))
 	-- RemoteFunction invocation to ChapterService
 end

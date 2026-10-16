@@ -1,13 +1,16 @@
 --!strict
 --[[
 	ChapterSelectView.luau
-	View controller for the Chapter Selection screen (Phase 3 Step A):
+	View controller for the Chapter Selection screen (Phase 3 Step A Polish):
 	- Top-left "STORY // SELECT CHAPTER" heading and top-right "< BACK" button
 	- Horizontal carousel of chapter cards dynamically generated from ChapterData
-	- Unlocked cards display thumbnail and amber accent label
-	- Locked cards rendered greyed-out with a "?" icon and no title/description
-	- Mouse drag, touch, mouse wheel, and dedicated Left/Right arrow navigation
-	- Bottom details panel with chapter title, spoiler-free description, and PLAY button
+	- Left padding so first card is never clipped; CanvasPosition resets on open
+	- Selected card automatically scrolled into view
+	- Left/Right navigation arrows disabled and dimmed at start/end of carousel
+	- Subtle hover and press tactile feedback for cards, PLAY button, and arrows
+	- Single-connection debounced PLAY button with immediate action feedback
+	- High-contrast, scalable details panel description (tested for phone viewport)
+	- Build version label reading Constants.VERSION
 --]]
 
 local GuiService = game:GetService("GuiService")
@@ -73,7 +76,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	local contentPadding = Instance.new("UIPadding")
 	contentPadding.Name = "ContentPadding"
 	contentPadding.PaddingTop = UDim.new(0, 48)
-	contentPadding.PaddingBottom = UDim.new(0, 20)
+	contentPadding.PaddingBottom = UDim.new(0, 14)
 	contentPadding.PaddingLeft = UDim.new(0, 48)
 	contentPadding.PaddingRight = UDim.new(0, 48)
 	contentPadding.Parent = contentWrapper
@@ -165,7 +168,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	leftArrow.ZIndex = 25
 	leftArrow.Parent = carouselArea
 	Theme.CreateCorner(leftArrow, UDim.new(0, 4))
-	Theme.CreateStroke(leftArrow, Constants.THEME.COLOR_PANEL_BORDER, 1)
+	local leftArrowStroke = Theme.CreateStroke(leftArrow, Constants.THEME.COLOR_PANEL_BORDER, 1)
 
 	-- Right Scroll Arrow Button (PC convenience)
 	local rightArrow = Instance.new("TextButton")
@@ -183,7 +186,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	rightArrow.ZIndex = 25
 	rightArrow.Parent = carouselArea
 	Theme.CreateCorner(rightArrow, UDim.new(0, 4))
-	Theme.CreateStroke(rightArrow, Constants.THEME.COLOR_PANEL_BORDER, 1)
+	local rightArrowStroke = Theme.CreateStroke(rightArrow, Constants.THEME.COLOR_PANEL_BORDER, 1)
 
 	-- Horizontal ScrollingFrame for Chapter Cards
 	local scrollingFrame = Instance.new("ScrollingFrame")
@@ -208,20 +211,22 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	cardListLayout.Padding = UDim.new(0, 18)
 	cardListLayout.Parent = scrollingFrame
 
+	-- Left and right padding inside carousel so the first and last cards are never clipped
 	local cardPadding = Instance.new("UIPadding")
+	cardPadding.Name = "CardPadding"
 	cardPadding.PaddingTop = UDim.new(0, 4)
 	cardPadding.PaddingBottom = UDim.new(0, 10)
-	cardPadding.PaddingLeft = UDim.new(0, 6)
-	cardPadding.PaddingRight = UDim.new(0, 16)
+	cardPadding.PaddingLeft = UDim.new(0, 24)
+	cardPadding.PaddingRight = UDim.new(0, 24)
 	cardPadding.Parent = scrollingFrame
 
 	-- ─────────────────────────────────────────────────────────────────────────
-	-- Bottom Section: Chapter Details Panel & PLAY Button
+	-- Bottom Section: Chapter Details Panel, PLAY Button & Build Version Tag
 	-- ─────────────────────────────────────────────────────────────────────────
 	local detailsPanel = Instance.new("Frame")
 	detailsPanel.Name = "DetailsPanel"
 	detailsPanel.Size = UDim2.new(1, 0, 0, 96)
-	detailsPanel.Position = UDim2.new(0, 0, 1, 0)
+	detailsPanel.Position = UDim2.new(0, 0, 1, -18)
 	detailsPanel.AnchorPoint = Vector2.new(0, 1)
 	detailsPanel.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
 	detailsPanel.BackgroundTransparency = 0.35
@@ -250,7 +255,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	detailsTitle.Size = UDim2.new(1, 0, 0, 26)
 	detailsTitle.BackgroundTransparency = 1
 	detailsTitle.Font = Constants.THEME.FONT_TITLE
-	detailsTitle.TextSize = 24
+	detailsTitle.TextSize = 26
 	detailsTitle.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
 	detailsTitle.TextXAlignment = Enum.TextXAlignment.Left
 	detailsTitle.Text = ""
@@ -260,32 +265,97 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	local detailsDesc = Instance.new("TextLabel")
 	detailsDesc.Name = "DetailsDesc"
 	detailsDesc.LayoutOrder = 2
-	detailsDesc.Size = UDim2.new(1, 0, 0, 36)
+	detailsDesc.Size = UDim2.new(1, 0, 0, 40)
 	detailsDesc.BackgroundTransparency = 1
 	detailsDesc.Font = Constants.THEME.FONT_BODY
-	detailsDesc.TextSize = 13
-	detailsDesc.TextColor3 = Constants.THEME.COLOR_TEXT_SECONDARY
+	detailsDesc.TextSize = 16 -- Increased text size for clear readability
+	detailsDesc.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY -- Pure off-white for maximum contrast
 	detailsDesc.TextXAlignment = Enum.TextXAlignment.Left
 	detailsDesc.TextWrapped = true
 	detailsDesc.Text = ""
 	detailsDesc.ZIndex = 23
 	detailsDesc.Parent = detailsInfo
 
-	local selectedChapterId: number = 1
+	-- Build label reading Constants.VERSION
+	local buildLabel = Instance.new("TextLabel")
+	buildLabel.Name = "BuildLabel"
+	buildLabel.Size = UDim2.new(0, 200, 0, 14)
+	buildLabel.Position = UDim2.new(0, 4, 1, 0)
+	buildLabel.AnchorPoint = Vector2.new(0, 1)
+	buildLabel.BackgroundTransparency = 1
+	buildLabel.Font = Constants.THEME.FONT_BODY
+	buildLabel.TextSize = 12
+	buildLabel.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
+	buildLabel.TextXAlignment = Enum.TextXAlignment.Left
+	buildLabel.Text = string.format("BUILD // %s", Constants.VERSION)
+	buildLabel.ZIndex = 22
+	buildLabel.Parent = contentWrapper
 
-	local playBtn = Button.Create({
-		Text = "PLAY",
-		Type = "Emphasized",
-		Size = UDim2.new(0, 160, 0, 48),
-		OnClick = function()
-			print(string.format("Play chapter: %d", selectedChapterId))
-			callbacks.OnPlay(selectedChapterId)
-		end,
-	})
+	local selectedChapterId: number = 1
+	local isPlayDebounced = false
+
+	-- Standalone PLAY button with robust debounce, single Activated connection, and tactile feedback
+	local playBtn = Instance.new("TextButton")
+	playBtn.Name = "PlayButton"
+	playBtn.Size = UDim2.new(0, 160, 0, 48)
 	playBtn.AnchorPoint = Vector2.new(1, 0.5)
 	playBtn.Position = UDim2.new(1, 0, 0.5, 0)
+	playBtn.BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG
+	playBtn.AutoButtonColor = false
+	playBtn.Text = ""
 	playBtn.ZIndex = 24
 	playBtn.Parent = detailsPanel
+	Theme.CreateCorner(playBtn, UDim.new(0, 4))
+
+	local playBtnLabel = Instance.new("TextLabel")
+	playBtnLabel.Name = "ButtonLabel"
+	playBtnLabel.Size = UDim2.fromScale(1, 1)
+	playBtnLabel.BackgroundTransparency = 1
+	playBtnLabel.Font = Constants.THEME.FONT_BUTTON
+	playBtnLabel.TextSize = 25
+	playBtnLabel.TextColor3 = Constants.THEME.COLOR_BUTTON_START_TEXT
+	playBtnLabel.Text = "PLAY"
+	playBtnLabel.TextXAlignment = Enum.TextXAlignment.Center
+	playBtnLabel.ZIndex = 25
+	playBtnLabel.Parent = playBtn
+
+	-- Subtle PLAY button hover & press feedback
+	playBtn.MouseEnter:Connect(function()
+		if not isPlayDebounced then
+			Theme.Tween(playBtn, { BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_HOVER_BG }, 0.15)
+		end
+	end)
+
+	playBtn.MouseLeave:Connect(function()
+		if not isPlayDebounced then
+			Theme.Tween(playBtn, { BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG }, 0.15)
+		end
+	end)
+
+	playBtn.MouseButton1Down:Connect(function()
+		if not isPlayDebounced then
+			Theme.Tween(playBtn, { Position = UDim2.new(1, 0, 0.5, 2) }, 0.05)
+		end
+	end)
+
+	playBtn.MouseButton1Up:Connect(function()
+		Theme.Tween(playBtn, { Position = UDim2.new(1, 0, 0.5, 0) }, 0.08)
+	end)
+
+	-- Single connected Activated handler with strict debounce flag
+	playBtn.Activated:Connect(function()
+		if isPlayDebounced then
+			return
+		end
+		isPlayDebounced = true
+
+		-- Immediate tactile action feedback: indicate launch state
+		playBtnLabel.Text = "LAUNCHING..."
+		Theme.Tween(playBtn, { BackgroundColor3 = Constants.THEME.COLOR_ACCENT_DARK }, 0.1)
+
+		print(string.format("Play chapter: %d", selectedChapterId))
+		callbacks.OnPlay(selectedChapterId)
+	end)
 
 	-- ─────────────────────────────────────────────────────────────────────────
 	-- Dynamic Card Creation & Selection State
@@ -298,6 +368,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		Indicator: Frame,
 		Chapter: any,
 		IsUnlocked: boolean,
+		Index: number,
 	}
 
 	local cardElements: { [number]: CardViewElements } = {}
@@ -326,7 +397,39 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		detailsDesc.Text = chapter.description or ""
 	end
 
-	local function selectChapter(targetId: number)
+	-- Scrolls carousel so the target card is fully within view
+	local function scrollToCard(chapterId: number, instant: boolean?)
+		local el = cardElements[chapterId]
+		if not el then return end
+
+		local cardIndex = el.Index
+		local cardWidth = 240
+		local cardSpacing = 18
+		local padLeft = cardPadding.PaddingLeft.Offset
+		local cardStartX = padLeft + (cardIndex - 1) * (cardWidth + cardSpacing)
+		local cardEndX = cardStartX + cardWidth
+
+		local currentScroll = scrollingFrame.CanvasPosition.X
+		local windowWidth = scrollingFrame.AbsoluteWindowSize.X
+		local targetScroll = currentScroll
+
+		if cardStartX < currentScroll + padLeft then
+			targetScroll = math.max(0, cardStartX - padLeft)
+		elseif cardEndX > currentScroll + windowWidth - padLeft then
+			targetScroll = math.max(0, cardEndX - windowWidth + padLeft)
+		end
+
+		local maxX = math.max(0, scrollingFrame.AbsoluteCanvasSize.X - scrollingFrame.AbsoluteWindowSize.X)
+		targetScroll = math.clamp(targetScroll, 0, maxX)
+
+		if instant then
+			scrollingFrame.CanvasPosition = Vector2.new(targetScroll, 0)
+		else
+			Theme.Tween(scrollingFrame, { CanvasPosition = Vector2.new(targetScroll, 0) }, 0.25, Enum.EasingStyle.Quad)
+		end
+	end
+
+	local function selectChapter(targetId: number, skipScroll: boolean?)
 		local elements = cardElements[targetId]
 		if not elements or not elements.IsUnlocked then return end
 
@@ -353,6 +456,10 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		end
 
 		updateDetailsPanel(elements.Chapter)
+
+		if not skipScroll then
+			scrollToCard(targetId)
+		end
 	end
 
 	for index, chapter in ipairs(allChapters) do
@@ -380,6 +487,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		thumbnailFrame.Name = "ThumbnailFrame"
 		thumbnailFrame.LayoutOrder = 1
 		thumbnailFrame.Size = UDim2.new(1, 0, 0, 140)
+		thumbnailFrame.Position = UDim2.new(0, 0, 0, 0)
 		thumbnailFrame.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
 		thumbnailFrame.BackgroundTransparency = isUnlocked and 0.1 or 0.55
 		thumbnailFrame.ClipsDescendants = true
@@ -443,6 +551,38 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 				stencilTag.Parent = placeholderBg
 			end
 
+			-- Subtle hover feedback for unlocked card
+			card.MouseEnter:Connect(function()
+				if selectedChapterId ~= chapter.id then
+					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+					Theme.Tween(thumbnailFrame, { BackgroundColor3 = Color3.fromRGB(24, 34, 30) }, 0.15)
+					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_BUTTON_HOVER_TEXT }, 0.15)
+				else
+					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_ACCENT_HOVER }, 0.15)
+					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_ACCENT_HOVER }, 0.15)
+				end
+			end)
+
+			card.MouseLeave:Connect(function()
+				if selectedChapterId ~= chapter.id then
+					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+					Theme.Tween(thumbnailFrame, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG }, 0.15)
+					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY }, 0.15)
+				else
+					Theme.Tween(cardStroke, { Color = Constants.THEME.COLOR_ACCENT }, 0.15)
+					Theme.Tween(label, { TextColor3 = Constants.THEME.COLOR_ACCENT }, 0.15)
+				end
+			end)
+
+			-- Subtle press feedback (2px tactile dip)
+			card.MouseButton1Down:Connect(function()
+				Theme.Tween(thumbnailFrame, { Position = UDim2.new(0, 0, 0, 2) }, 0.05)
+			end)
+
+			card.MouseButton1Up:Connect(function()
+				Theme.Tween(thumbnailFrame, { Position = UDim2.new(0, 0, 0, 0) }, 0.08)
+			end)
+
 			card.Activated:Connect(function()
 				selectChapter(chapter.id)
 			end)
@@ -476,29 +616,114 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 			Indicator = indicator,
 			Chapter = chapter,
 			IsUnlocked = isUnlocked,
+			Index = index,
 		}
 	end
 
-	-- Select Chapter 1 by default
-	selectChapter(1)
+	-- ─────────────────────────────────────────────────────────────────────────
+	-- Horizontal Scrolling Helpers & Dynamic Arrow Dimming
+	-- ─────────────────────────────────────────────────────────────────────────
+	local function updateArrowStates()
+		local currentX = scrollingFrame.CanvasPosition.X
+		local maxX = math.max(0, scrollingFrame.AbsoluteCanvasSize.X - scrollingFrame.AbsoluteWindowSize.X)
 
-	-- ─────────────────────────────────────────────────────────────────────────
-	-- Horizontal Scrolling Helpers (Drag, Touch, PC Arrows, and Mouse Wheel)
-	-- ─────────────────────────────────────────────────────────────────────────
+		local isAtStart = currentX <= 4
+		local isAtEnd = currentX >= (maxX - 4) or maxX <= 0
+
+		-- Update Left Arrow
+		leftArrow.Active = not isAtStart
+		leftArrow.AutoButtonColor = not isAtStart
+		Theme.Tween(leftArrow, {
+			BackgroundTransparency = isAtStart and 0.85 or 0.3,
+			TextTransparency = isAtStart and 0.7 or 0,
+		}, 0.15)
+		Theme.Tween(leftArrowStroke, {
+			Transparency = isAtStart and 0.85 or 0,
+		}, 0.15)
+
+		-- Update Right Arrow
+		rightArrow.Active = not isAtEnd
+		rightArrow.AutoButtonColor = not isAtEnd
+		Theme.Tween(rightArrow, {
+			BackgroundTransparency = isAtEnd and 0.85 or 0.3,
+			TextTransparency = isAtEnd and 0.7 or 0,
+		}, 0.15)
+		Theme.Tween(rightArrowStroke, {
+			Transparency = isAtEnd and 0.85 or 0,
+		}, 0.15)
+	end
+
 	local function scrollCarouselBy(deltaX: number)
 		local currentX = scrollingFrame.CanvasPosition.X
 		local maxX = math.max(0, scrollingFrame.AbsoluteCanvasSize.X - scrollingFrame.AbsoluteWindowSize.X)
 		local targetX = math.clamp(currentX + deltaX, 0, maxX)
-		Theme.Tween(scrollingFrame, { CanvasPosition = Vector2.new(targetX, 0) }, 0.22, Enum.EasingStyle.Quad)
+		local t = Theme.Tween(scrollingFrame, { CanvasPosition = Vector2.new(targetX, 0) }, 0.22, Enum.EasingStyle.Quad)
+		t.Completed:Connect(updateArrowStates)
 	end
 
 	leftArrow.Activated:Connect(function()
-		scrollCarouselBy(-258)
+		if leftArrow.Active then
+			scrollCarouselBy(-258)
+		end
 	end)
 
 	rightArrow.Activated:Connect(function()
-		scrollCarouselBy(258)
+		if rightArrow.Active then
+			scrollCarouselBy(258)
+		end
 	end)
+
+	-- Subtle hover & press feedback on navigation arrows
+	leftArrow.MouseEnter:Connect(function()
+		if leftArrow.Active then
+			Theme.Tween(leftArrow, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+			Theme.Tween(leftArrow, { TextColor3 = Constants.THEME.COLOR_ACCENT }, 0.15)
+			Theme.Tween(leftArrowStroke, { Color = Constants.THEME.COLOR_ACCENT }, 0.15)
+		end
+	end)
+	leftArrow.MouseLeave:Connect(function()
+		if leftArrow.Active then
+			Theme.Tween(leftArrow, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG }, 0.15)
+			Theme.Tween(leftArrow, { TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY }, 0.15)
+			Theme.Tween(leftArrowStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+		end
+	end)
+	leftArrow.MouseButton1Down:Connect(function()
+		if leftArrow.Active then
+			Theme.Tween(leftArrow, { Position = UDim2.new(0, -6, 0.45, 0) }, 0.05)
+		end
+	end)
+	leftArrow.MouseButton1Up:Connect(function()
+		Theme.Tween(leftArrow, { Position = UDim2.new(0, -4, 0.45, 0) }, 0.08)
+	end)
+
+	rightArrow.MouseEnter:Connect(function()
+		if rightArrow.Active then
+			Theme.Tween(rightArrow, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+			Theme.Tween(rightArrow, { TextColor3 = Constants.THEME.COLOR_ACCENT }, 0.15)
+			Theme.Tween(rightArrowStroke, { Color = Constants.THEME.COLOR_ACCENT }, 0.15)
+		end
+	end)
+	rightArrow.MouseLeave:Connect(function()
+		if rightArrow.Active then
+			Theme.Tween(rightArrow, { BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG }, 0.15)
+			Theme.Tween(rightArrow, { TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY }, 0.15)
+			Theme.Tween(rightArrowStroke, { Color = Constants.THEME.COLOR_PANEL_BORDER }, 0.15)
+		end
+	end)
+	rightArrow.MouseButton1Down:Connect(function()
+		if rightArrow.Active then
+			Theme.Tween(rightArrow, { Position = UDim2.new(1, 6, 0.45, 0) }, 0.05)
+		end
+	end)
+	rightArrow.MouseButton1Up:Connect(function()
+		Theme.Tween(rightArrow, { Position = UDim2.new(1, 4, 0.45, 0) }, 0.08)
+	end)
+
+	-- Update arrows on canvas changes
+	local canvasPosConn = scrollingFrame:GetPropertyChangedSignal("CanvasPosition"):Connect(updateArrowStates)
+	local canvasSizeConn = scrollingFrame:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(updateArrowStates)
+	local windowSizeConn = scrollingFrame:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(updateArrowStates)
 
 	-- Mouse wheel support: scroll horizontally when mouse is hovering over carousel
 	local mouseWheelConn = UserInputService.InputChanged:Connect(function(input: InputObject, gameProcessed: boolean)
@@ -513,7 +738,7 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	end)
 
 	-- ─────────────────────────────────────────────────────────────────────────
-	-- Responsive Layout Adaptor
+	-- Responsive Layout Adaptor: Phone, Tablet, and Desktop
 	-- ─────────────────────────────────────────────────────────────────────────
 	local function updateResponsiveLayout()
 		local absSize = rootFrame.AbsoluteSize
@@ -526,30 +751,32 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 		local topBarHeight = topInsetVector.Y
 
 		if height < 480 then
-			-- Compact Mobile Phone Mode
+			-- Compact Mobile Phone Mode (e.g. iPhone SE, iPhone 12/14/16 landscape)
 			local topMargin = 8
 			local effectiveTopPadding = topBarHeight + topMargin
 			contentPadding.PaddingTop = UDim.new(0, effectiveTopPadding)
-			contentPadding.PaddingBottom = UDim.new(0, 10)
+			contentPadding.PaddingBottom = UDim.new(0, 8)
 			contentPadding.PaddingLeft = UDim.new(0, math.max(math.floor(topInsetVector.X + 16), 24))
 			contentPadding.PaddingRight = UDim.new(0, 24)
 
 			headingTitle.TextSize = 24
 			headingTitle.Size = UDim2.new(1, 0, 0, 26)
 			carouselArea.Position = UDim2.new(0, 0, 0, 44)
-			carouselArea.Size = UDim2.new(1, 0, 1, -135)
-			detailsPanel.Size = UDim2.new(1, 0, 0, 80)
-			detailsTitle.TextSize = 18
-			detailsTitle.Size = UDim2.new(1, 0, 0, 20)
-			detailsDesc.TextSize = 12
-			detailsDesc.Size = UDim2.new(1, 0, 0, 30)
+			carouselArea.Size = UDim2.new(1, 0, 1, -145)
+			detailsPanel.Size = UDim2.new(1, 0, 0, 84)
+			detailsInfo.Size = UDim2.new(1, -150, 1, 0)
+			detailsTitle.TextSize = 20
+			detailsTitle.Size = UDim2.new(1, 0, 0, 22)
+			detailsDesc.TextSize = 14 -- Crisp and readable on phone screen
+			detailsDesc.Size = UDim2.new(1, 0, 0, 36)
 			playBtn.Size = UDim2.new(0, 130, 0, 44)
+			playBtnLabel.TextSize = 22
 		elseif height < 760 then
 			-- Tablet Mode
 			local topMargin = 16
 			local effectiveTopPadding = topBarHeight + topMargin
 			contentPadding.PaddingTop = UDim.new(0, effectiveTopPadding)
-			contentPadding.PaddingBottom = UDim.new(0, 18)
+			contentPadding.PaddingBottom = UDim.new(0, 14)
 			contentPadding.PaddingLeft = UDim.new(0, 40)
 			contentPadding.PaddingRight = UDim.new(0, 40)
 
@@ -558,35 +785,44 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 			carouselArea.Position = UDim2.new(0, 0, 0, 56)
 			carouselArea.Size = UDim2.new(1, 0, 1, -170)
 			detailsPanel.Size = UDim2.new(1, 0, 0, 92)
+			detailsInfo.Size = UDim2.new(1, -170, 1, 0)
 			detailsTitle.TextSize = 22
 			detailsTitle.Size = UDim2.new(1, 0, 0, 24)
-			detailsDesc.TextSize = 13
-			detailsDesc.Size = UDim2.new(1, 0, 0, 34)
+			detailsDesc.TextSize = 15
+			detailsDesc.Size = UDim2.new(1, 0, 0, 36)
 			playBtn.Size = UDim2.new(0, 150, 0, 46)
+			playBtnLabel.TextSize = 24
 		else
 			-- Desktop Mode
 			local topMargin = 24
 			local effectiveTopPadding = topBarHeight + topMargin
 			contentPadding.PaddingTop = UDim.new(0, effectiveTopPadding)
-			contentPadding.PaddingBottom = UDim.new(0, 24)
+			contentPadding.PaddingBottom = UDim.new(0, 20)
 			contentPadding.PaddingLeft = UDim.new(0, 56)
 			contentPadding.PaddingRight = UDim.new(0, 56)
 
 			headingTitle.TextSize = 32
 			headingTitle.Size = UDim2.new(1, 0, 0, 34)
 			carouselArea.Position = UDim2.new(0, 0, 0, 64)
-			carouselArea.Size = UDim2.new(1, 0, 1, -190)
+			carouselArea.Size = UDim2.new(1, 0, 1, -195)
 			detailsPanel.Size = UDim2.new(1, 0, 0, 100)
-			detailsTitle.TextSize = 24
-			detailsTitle.Size = UDim2.new(1, 0, 0, 26)
-			detailsDesc.TextSize = 14
-			detailsDesc.Size = UDim2.new(1, 0, 0, 38)
+			detailsInfo.Size = UDim2.new(1, -180, 1, 0)
+			detailsTitle.TextSize = 26
+			detailsTitle.Size = UDim2.new(1, 0, 0, 28)
+			detailsDesc.TextSize = 16
+			detailsDesc.Size = UDim2.new(1, 0, 0, 40)
 			playBtn.Size = UDim2.new(0, 160, 0, 48)
+			playBtnLabel.TextSize = 25
 		end
+
+		updateArrowStates()
 	end
 
 	local resizeConn = rootFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateResponsiveLayout)
 	updateResponsiveLayout()
+
+	-- Select Chapter 1 by default initially
+	selectChapter(1, true)
 
 	-- ─────────────────────────────────────────────────────────────────────────
 	-- Instance Interface & Lifecycle
@@ -596,13 +832,28 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 
 	function selfObj:Show()
 		rootFrame.Visible = true
+
+		-- Reset debounce and button appearance on open
+		isPlayDebounced = false
+		playBtnLabel.Text = "PLAY"
+		playBtn.BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG
+
+		-- Reset carousel to start and scroll selected card into view
+		scrollingFrame.CanvasPosition = Vector2.new(0, 0)
+
 		contentWrapper.Position = UDim2.new(0.02, 0, 0, 0)
 		backdrop.BackgroundTransparency = 1
 		Theme.Tween(backdrop, { BackgroundTransparency = 0.35 }, Constants.THEME.TRANSITION_DURATION)
 		Theme.Tween(contentWrapper, { Position = UDim2.new(0, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION)
+
+		task.defer(function()
+			updateArrowStates()
+			scrollToCard(selectedChapterId, true)
+		end)
 	end
 
 	function selfObj:Hide()
+		isPlayDebounced = false
 		Theme.Tween(backdrop, { BackgroundTransparency = 1 }, Constants.THEME.TRANSITION_DURATION)
 		Theme.Tween(contentWrapper, { Position = UDim2.new(0.02, 0, 0, 0) }, Constants.THEME.TRANSITION_DURATION).Completed:Connect(function()
 			rootFrame.Visible = false
@@ -616,6 +867,9 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 	function selfObj:Destroy()
 		if mouseWheelConn then mouseWheelConn:Disconnect() end
 		if resizeConn then resizeConn:Disconnect() end
+		if canvasPosConn then canvasPosConn:Disconnect() end
+		if canvasSizeConn then canvasSizeConn:Disconnect() end
+		if windowSizeConn then windowSizeConn:Disconnect() end
 		rootFrame:Destroy()
 	end
 
@@ -623,4 +877,3 @@ function ChapterSelectView.Create(parentGui: ScreenGui, callbacks: ChapterSelect
 end
 
 return table.freeze(ChapterSelectView)
-

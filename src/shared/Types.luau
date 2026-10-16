@@ -11,7 +11,7 @@ export type ChapterStatus = "LOCKED" | "UNLOCKED" | "COMPLETED"
 export type ChapterInfo = {
 	id: number,
 	title: string,
-	subtitle: string,
+	subtitle: string?,
 	description: string,
 	thumbnailId: string,
 	unlockedByDefault: boolean,

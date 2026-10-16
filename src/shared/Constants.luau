@@ -11,7 +11,7 @@ local Constants = {}
 Constants.GAME_TITLE = "[GAME TITLE]" -- Replace with final game title
 Constants.TAGLINE = "[TAGLINE: ONE SHORT LINE, NO SPOILERS]" -- Replace with final tagline
 Constants.PREHEADER = "CLASSIFIED // FIELD FILE"
-Constants.VERSION = "0.2.0-phase2"
+Constants.VERSION = "0.3.0-phase3"
 
 -- Chapter Status Flags
 Constants.CHAPTER_STATUS = {
