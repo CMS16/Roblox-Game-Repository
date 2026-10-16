@@ -10,6 +10,6 @@ This document tracks decisions that need to be made before the corresponding imp
 | **4** | **Total Chapter Count** | Phase 3 / 8 | **Pending** | Currently drafted for 6 chapters in `ChapterData.luau`. Can be adjusted up or down based on scope. |
 | **5** | **Combat & Survival Style** | Phase 7 | **Pending** | Stealth focus (hiding, distractions, stamina) vs. tactical firearms vs. mixed survival horror. |
 | **6** | **Branching Decisions & Impact** | Phase 4 / 5 | **Pending** | Which player dialogue/action choices change gameplay paths, survivor fates, or the ending sequence. |
-| **7** | **Multiplayer Architecture** | Phase 4 / 5 | **Pending** | Strictly single-player story mode vs. cooperative squad play (influences save schema, spawn logic, and cutscenes). |
+| **7** | **Multiplayer Architecture** | Phase 4 / 5 | **Resolved: Solo only, no co-op** | Strictly single-player story game. Never design for co-op. All architecture (spawning, objectives, dialogue, checkpoints, and save progression) assumes a single player. |
 | **8** | **Thumbnail Creation Pipeline** | Phase 3 / 8 | **Pending** | In-game screenshot renders with post-processing vignette vs. external custom illustrations. |
 

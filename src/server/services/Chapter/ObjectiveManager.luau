@@ -1,0 +1,279 @@
+--!strict
+--[[
+	ObjectiveManager.luau
+	Server-side manager governing the chapter objective lifecycle and validation.
+
+	=============================================================================
+	PLAIN-ENGLISH EXPLANATION OF OBJECTIVES:
+	=============================================================================
+	1. Data-Driven List:
+	   Objectives are defined sequentially per chapter (e.g. GoTo -> Interact -> End).
+	   Each chapter progresses through its list until all goals are achieved.
+	2. Server-Validated Security (Never trust the client!):
+	   The client NEVER tells the server "I finished the objective".
+	   Instead, the server monitors physical world interactions:
+	   - GoTo: The server listens to Part.Touched and performs a server-side 3D distance
+	     check on the player's HumanoidRootPart to ensure they are physically present.
+	   - Interact: The server listens to ProximityPrompt.Triggered on the server and
+	     verifies interaction proximity before triggering attached dialogue.
+	   - Wait: The server runs a countdown timer.
+	3. Checkpoint & Respawn Restoration:
+	   When an objective specifies a checkpointId, CheckpointManager saves that position.
+	   If the player respawns, `RestoreCurrentObjective()` re-syncs the active objective
+	   HUD so progress continues smoothly from that checkpoint.
+	=============================================================================
+--]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Types = require(Shared:WaitForChild("Types"))
+
+type ChapterConfig = Types.ChapterConfig
+type ObjectiveDefinition = Types.ObjectiveDefinition
+
+local MapManager = require(script.Parent:WaitForChild("MapManager"))
+local CheckpointManager = require(script.Parent:WaitForChild("CheckpointManager"))
+local DialogueManager = require(script.Parent:WaitForChild("DialogueManager"))
+
+local ObjectiveManager = {}
+
+local activeConfig: ChapterConfig? = nil
+local activePlayer: Player? = nil
+local currentObjectiveIndex: number = 1
+local activeConnections: { RBXScriptConnection } = {}
+local onCompleteCallback: (() -> ())? = nil
+local isObjectiveActive = false
+
+-- Remotes used by Objectives
+local objectiveUpdateEvent: RemoteEvent
+
+--[[
+	Ensures the ObjectiveUpdate RemoteEvent exists in ReplicatedStorage.Remotes.
+--]]
+local function ensureRemotes()
+	local folder = ReplicatedStorage:FindFirstChild("Remotes")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "Remotes"
+		folder.Parent = ReplicatedStorage
+	end
+
+	objectiveUpdateEvent = folder:FindFirstChild("ObjectiveUpdate") :: RemoteEvent
+	if not objectiveUpdateEvent then
+		objectiveUpdateEvent = Instance.new("RemoteEvent")
+		objectiveUpdateEvent.Name = "ObjectiveUpdate"
+		objectiveUpdateEvent.Parent = folder
+	end
+end
+
+--[[
+	Clears all active script connections listening for objective completion.
+--]]
+local function clearConnections()
+	for _, conn in ipairs(activeConnections) do
+		conn:Disconnect()
+	end
+	table.clear(activeConnections)
+end
+
+--[[
+	Forward declaration for recursive objective advancement.
+--]]
+local startObjective: (index: number) -> ()
+
+--[[
+	Completes the current objective and advances to the next.
+--]]
+local function completeCurrentObjective()
+	if not isObjectiveActive or not activeConfig or not activePlayer then return end
+	isObjectiveActive = false
+	clearConnections()
+
+	local obj = activeConfig.objectives[currentObjectiveIndex]
+	print(string.format("[ObjectiveManager] Objective [%d/%d] ('%s') COMPLETED by %s.",
+		currentObjectiveIndex, #activeConfig.objectives, obj.id, activePlayer.Name))
+
+	-- Check if this was an end trigger
+	if obj.isEndTrigger or currentObjectiveIndex >= #activeConfig.objectives then
+		print("[ObjectiveManager] All chapter objectives fulfilled. Invoking chapter completion.")
+		if onCompleteCallback then
+			onCompleteCallback()
+		end
+		return
+	end
+
+	-- Advance to next objective
+	startObjective(currentObjectiveIndex + 1)
+end
+
+--[[
+	Binds server-side listeners for a specific objective definition.
+--]]
+startObjective = function(index: number)
+	if not activeConfig or not activePlayer then return end
+	if index > #activeConfig.objectives then
+		if onCompleteCallback then onCompleteCallback() end
+		return
+	end
+
+	currentObjectiveIndex = index
+	isObjectiveActive = true
+	clearConnections()
+
+	local obj = activeConfig.objectives[index]
+	print(string.format("[ObjectiveManager] Starting Objective [%d/%d]: '%s' (%s) for %s.",
+		index, #activeConfig.objectives, obj.id, obj.objectiveType, activePlayer.Name))
+
+	-- 1. Advance checkpoint if specified
+	if obj.checkpointId then
+		CheckpointManager.SetCheckpoint(obj.checkpointId)
+	end
+
+	-- 2. Notify client of current objective details
+	objectiveUpdateEvent:FireClient(activePlayer, {
+		id = obj.id,
+		description = obj.description,
+		index = index,
+		total = #activeConfig.objectives,
+		completed = false,
+	})
+
+	-- 3. Bind server-side validation according to objective type
+	if obj.objectiveType == "GoTo" then
+		-- Region part touch validation
+		local partName = obj.targetPartName or "Objective_GoTo_Part"
+		local targetPart = MapManager.GetPart(partName)
+
+		if not targetPart then
+			warn(string.format("[ObjectiveManager] GoTo target part '%s' not found in active map! Auto-completing fallback.", partName))
+			task.delay(1.0, completeCurrentObjective)
+			return
+		end
+
+		local conn = targetPart.Touched:Connect(function(hit)
+			if not isObjectiveActive or not activePlayer then return end
+			local character = activePlayer.Character
+			if not character or not hit:IsDescendantOf(character) then return end
+
+			local hrp = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not hrp then return end
+
+			-- Anti-exploit spatial proximity check
+			local dist = (hrp.Position - targetPart.Position).Magnitude
+			local maxDistance = math.max(targetPart.Size.Magnitude, 24)
+			if dist <= maxDistance then
+				completeCurrentObjective()
+			end
+		end)
+		table.insert(activeConnections, conn)
+
+	elseif obj.objectiveType == "Interact" then
+		-- ProximityPrompt interaction validation
+		local partName = obj.promptPartName or "Objective_Interact_Part"
+		local interactPart = MapManager.GetPart(partName)
+
+		if not interactPart then
+			warn(string.format("[ObjectiveManager] Interact target part '%s' not found! Auto-completing fallback.", partName))
+			task.delay(1.0, completeCurrentObjective)
+			return
+		end
+
+		local prompt = interactPart:FindFirstChildWhichIsA("ProximityPrompt", true)
+		if not prompt then
+			prompt = Instance.new("ProximityPrompt")
+			prompt.ActionText = "Interact"
+			prompt.ObjectText = "[INTERACT]"
+			prompt.Parent = interactPart
+		end
+
+		prompt.Enabled = true
+
+		local conn = prompt.Triggered:Connect(function(triggeringPlayer)
+			if not isObjectiveActive or triggeringPlayer ~= activePlayer then return end
+			local character = activePlayer.Character
+			local hrp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if not hrp then return end
+
+			-- Proximity verification
+			local dist = (hrp.Position - interactPart.Position).Magnitude
+			if dist <= (prompt.MaxActivationDistance + 8) then
+				prompt.Enabled = false
+
+				if obj.dialogueId then
+					print(string.format("[ObjectiveManager] Interaction triggered dialogue: '%s'", obj.dialogueId))
+					DialogueManager.PlayDialogue(activePlayer, obj.dialogueId, function()
+						completeCurrentObjective()
+					end)
+				else
+					completeCurrentObjective()
+				end
+			end
+		end)
+		table.insert(activeConnections, conn)
+
+	elseif obj.objectiveType == "Wait" then
+		-- Server-side countdown timer
+		local duration = obj.durationSeconds or 3.0
+		task.delay(duration, function()
+			if isObjectiveActive and activeConfig and activeConfig.objectives[currentObjectiveIndex] == obj then
+				completeCurrentObjective()
+			end
+		end)
+	end
+end
+
+--[[
+	Initializes and starts the objective manager for a player and chapter configuration.
+--]]
+function ObjectiveManager.Start(player: Player, config: ChapterConfig, onComplete: () -> ())
+	ObjectiveManager.Cleanup()
+	ensureRemotes()
+
+	activePlayer = player
+	activeConfig = config
+	currentObjectiveIndex = 1
+	onCompleteCallback = onComplete
+
+	startObjective(1)
+end
+
+--[[
+	Restores the current active objective on client reconnect / respawn.
+--]]
+function ObjectiveManager.RestoreCurrentObjective(player: Player)
+	if not activeConfig or not activePlayer or activePlayer ~= player then return end
+	local obj = activeConfig.objectives[currentObjectiveIndex]
+	if not obj then return end
+
+	print(string.format("[ObjectiveManager] Restoring objective [%d/%d] ('%s') for %s on respawn.",
+		currentObjectiveIndex, #activeConfig.objectives, obj.id, player.Name))
+
+	objectiveUpdateEvent:FireClient(player, {
+		id = obj.id,
+		description = obj.description,
+		index = currentObjectiveIndex,
+		total = #activeConfig.objectives,
+		completed = false,
+	})
+end
+
+--[[
+	Returns the index of the currently active objective.
+--]]
+function ObjectiveManager.GetCurrentIndex(): number
+	return currentObjectiveIndex
+end
+
+--[[
+	Cleans up all connections and reset state when unloading a chapter.
+--]]
+function ObjectiveManager.Cleanup()
+	clearConnections()
+	isObjectiveActive = false
+	activeConfig = nil
+	activePlayer = nil
+	onCompleteCallback = nil
+	currentObjectiveIndex = 1
+end
+
+return ObjectiveManager

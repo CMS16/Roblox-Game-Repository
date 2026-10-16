@@ -20,6 +20,7 @@ local ChapterData: { ChapterInfo } = {
 		thumbnailId = "rbxassetid://0", -- Replace with final screenshot asset ID
 		unlockedByDefault = true,
 		estimatedDurationMinutes = 15,
+		nextChapterId = 2,
 	},
 	{
 		id = 2,
@@ -28,6 +29,7 @@ local ChapterData: { ChapterInfo } = {
 		thumbnailId = "rbxassetid://0",
 		unlockedByDefault = false,
 		estimatedDurationMinutes = 15,
+		nextChapterId = 3,
 	},
 	{
 		id = 3,
@@ -36,6 +38,7 @@ local ChapterData: { ChapterInfo } = {
 		thumbnailId = "rbxassetid://0",
 		unlockedByDefault = false,
 		estimatedDurationMinutes = 15,
+		nextChapterId = 4,
 	},
 	{
 		id = 4,
@@ -44,6 +47,7 @@ local ChapterData: { ChapterInfo } = {
 		thumbnailId = "rbxassetid://0",
 		unlockedByDefault = false,
 		estimatedDurationMinutes = 15,
+		nextChapterId = 5,
 	},
 	{
 		id = 5,
@@ -52,6 +56,7 @@ local ChapterData: { ChapterInfo } = {
 		thumbnailId = "rbxassetid://0",
 		unlockedByDefault = false,
 		estimatedDurationMinutes = 15,
+		nextChapterId = 6,
 	},
 	{
 		id = 6,
@@ -60,6 +65,7 @@ local ChapterData: { ChapterInfo } = {
 		thumbnailId = "rbxassetid://0",
 		unlockedByDefault = false,
 		estimatedDurationMinutes = 15,
+		nextChapterId = nil,
 	},
 }
 
