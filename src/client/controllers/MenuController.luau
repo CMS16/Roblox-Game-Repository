@@ -67,6 +67,7 @@ local Theme = require(UI:WaitForChild("Theme"))
 local MainMenuView = require(UI:WaitForChild("MainMenuView"))
 local OptionsView = require(UI:WaitForChild("OptionsView"))
 local CreditsView = require(UI:WaitForChild("CreditsView"))
+local ChapterSelectView = require(UI:WaitForChild("ChapterSelectView"))
 local Dialog = require(UI:WaitForChild("Dialog"))
 print("[MenuController] UI modules required OK.")
 
@@ -82,6 +83,7 @@ local currentActiveCameraTween: Tween? = nil
 local mainViewInstance: any = nil
 local optionsViewInstance: any = nil
 local creditsViewInstance: any = nil
+local chapterSelectViewInstance: any = nil
 local menuGui: ScreenGui? = nil
 local cameraTypeConn: RBXScriptConnection? = nil
 local characterAddedConn: RBXScriptConnection? = nil
@@ -218,10 +220,24 @@ function MenuController:BuildUI(gui: ScreenGui)
 	local controllers = script.Parent
 	local ChapterSelectController = require(controllers:WaitForChild("ChapterSelectController"))
 
+	chapterSelectViewInstance = ChapterSelectView.Create(gui, {
+		OnBack = function()
+			print("[MenuController] ChapterSelect BACK pressed -> return to Main Menu.")
+			if chapterSelectViewInstance then chapterSelectViewInstance:Hide() end
+			if mainViewInstance then mainViewInstance:Show() end
+			ChapterSelectController:CloseChapterSelect()
+		end,
+		OnPlay = function(chapterId: number)
+			print(string.format("Play chapter: %d", chapterId))
+			ChapterSelectController:SelectChapter(chapterId)
+		end,
+	})
+
 	mainViewInstance = MainMenuView.Create(gui, {
 		OnStart = function()
-			print("[MenuController] START pressed -> Chapter Select stub.")
-			self:CloseMenu()
+			print("[MenuController] START pressed -> opening Chapter Select.")
+			if mainViewInstance then mainViewInstance:Hide() end
+			if chapterSelectViewInstance then chapterSelectViewInstance:Show() end
 			ChapterSelectController:OpenChapterSelect()
 		end,
 		OnOptions = function()
@@ -305,6 +321,7 @@ function MenuController:CloseMenu()
 	if mainViewInstance then mainViewInstance:Hide() end
 	if optionsViewInstance then optionsViewInstance:Hide() end
 	if creditsViewInstance then creditsViewInstance:Hide() end
+	if chapterSelectViewInstance then chapterSelectViewInstance:Hide() end
 
 	self:FadeMusic(false)
 	self:StopCameraPan()
