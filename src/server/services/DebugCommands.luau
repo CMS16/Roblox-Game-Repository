@@ -1,0 +1,179 @@
+--!strict
+--[[
+	DebugCommands.luau
+	Server-side Studio-only debugging commands module.
+
+	=============================================================================
+	WHERE COMMANDS ARE REGISTERED AND WHY THEY ARE STUDIO-ONLY:
+	=============================================================================
+	1. REGISTRATION LOCATION:
+	   Commands are created as `TextChatCommand` instances under Roblox's modern
+	   `TextChatService` (specifically parented inside `TextChatService.TextChatCommands`).
+	   When a player types a registered command alias (e.g. `/unlock` or `/resetsave`),
+	   TextChatService intercepts it, prevents it from sending as a public chat message,
+	   and fires the server-side `Triggered` event.
+
+	2. WHY THEY ARE STRICTLY STUDIO-ONLY:
+	   - Cheating Prevention: Allowing `/unlock <n>` or `/resetsave` in live games
+	     would let players bypass story progression or accidentally wipe their progress.
+	   - Security Boundary: By wrapping the entire command creation inside a check for
+	     `RunService:IsStudio()`, the `TextChatCommand` instances and chat listeners
+	     are NEVER instantiated in production builds. In production, this module is an
+	     inert no-op.
+	=============================================================================
+--]]
+
+local TextChatService = game:GetService("TextChatService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local ChapterData = require(Shared:WaitForChild("ChapterData"))
+
+local DebugCommands = {}
+local isInitialized = false
+
+--[[
+	Finds or creates the TextChatCommands folder inside TextChatService.
+	Roblox TextChatService registers commands located in this folder.
+--]]
+local function getTextChatCommandsFolder(): Instance
+	local folder = TextChatService:FindFirstChild("TextChatCommands")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "TextChatCommands"
+		folder.Parent = TextChatService
+	end
+	return folder
+end
+
+--[[
+	Handles the `/unlock <n>` command logic for a given player.
+	Validates that:
+	1. The argument is provided and parses into a positive integer.
+	2. The chapter exists in ChapterData registry.
+	Then calls SaveService:UnlockChapter for the calling player only.
+--]]
+local function handleUnlockCommand(player: Player, argStr: string?, saveService: any)
+	local trimmedArg = if argStr then string.match(argStr, "^%s*(.-)%s*$") else nil
+	if not trimmedArg or #trimmedArg == 0 then
+		warn(string.format("[DebugCommands] /unlock missing argument for %s. Usage: /unlock <chapterNumber>", player.Name))
+		return
+	end
+
+	local chapterNum = tonumber(trimmedArg)
+	if not chapterNum or chapterNum < 1 or (chapterNum % 1 ~= 0) then
+		warn(string.format("[DebugCommands] /unlock failed for %s: '%s' is not a valid chapter number. Must be a positive integer.",
+			player.Name, tostring(trimmedArg)))
+		return
+	end
+
+	local chapterInfo = ChapterData.GetChapterById(chapterNum)
+	if not chapterInfo then
+		local totalChapters = #ChapterData.GetAllChapters()
+		warn(string.format("[DebugCommands] /unlock failed for %s: Chapter %d does not exist in ChapterData (valid chapters: 1-%d).",
+			player.Name, chapterNum, totalChapters))
+		return
+	end
+
+	saveService:UnlockChapter(player, chapterNum)
+	print(string.format("[DebugCommands] [STUDIO] Successfully unlocked Chapter %d ('%s') for %s (%d). Note: If Chapter Select is currently open, close and reopen it to view the updated cards.",
+		chapterNum, chapterInfo.title, player.Name, player.UserId))
+end
+
+--[[
+	Handles the `/resetsave` command logic for a given player.
+	Resets both in-memory cache and DataStore progress back to initial schema defaults.
+--]]
+local function handleResetSaveCommand(player: Player, saveService: any)
+	print(string.format("[DebugCommands] [STUDIO] /resetsave initiated for %s (%d)...", player.Name, player.UserId))
+	local ok = saveService:ResetSave(player)
+	if ok then
+		print(string.format("[DebugCommands] [STUDIO] Save profile reset successfully for %s (%d). Note: If Chapter Select is open, close and reopen it to view the reset cards.",
+			player.Name, player.UserId))
+	else
+		warn(string.format("[DebugCommands] [STUDIO] Failed to reset save profile for %s (%d).", player.Name, player.UserId))
+	end
+end
+
+--[[
+	Initializes the Studio debug commands using TextChatService.TextChatCommand.
+	Outside Studio, this function exits immediately and registers nothing.
+--]]
+function DebugCommands.Init(saveService: any)
+	-- Guard clause: commands MUST ONLY exist in Studio
+	if not RunService:IsStudio() then
+		print("[DebugCommands] Production environment detected: DebugCommands disabled.")
+		return
+	end
+
+	if isInitialized then return end
+	isInitialized = true
+
+	print("[DebugCommands] Registering Studio debug commands (/unlock <n>, /resetsave)...")
+
+	local commandsFolder = getTextChatCommandsFolder()
+
+	-- 1. Create TextChatCommand for /unlock
+	local unlockCommand = commandsFolder:FindFirstChild("UnlockCommand") :: TextChatCommand?
+	if not unlockCommand then
+		unlockCommand = Instance.new("TextChatCommand")
+		unlockCommand.Name = "UnlockCommand"
+		unlockCommand.PrimaryAlias = "/unlock"
+		unlockCommand.SecondaryAlias = "/unlockchapter"
+		unlockCommand.Parent = commandsFolder
+	end
+
+	unlockCommand.Triggered:Connect(function(textSource: TextSource, rawText: string)
+		if not textSource then return end
+		local player = Players:GetPlayerByUserId(textSource.UserId)
+		if not player then return end
+
+		-- Extract chapter number after the command alias
+		local cleanText = string.gsub(rawText, "%s+", " ")
+		local _, argStr = string.match(cleanText, "^(%S+)%s*(.*)$")
+		handleUnlockCommand(player, argStr, saveService)
+	end)
+
+	-- 2. Create TextChatCommand for /resetsave
+	local resetSaveCommand = commandsFolder:FindFirstChild("ResetSaveCommand") :: TextChatCommand?
+	if not resetSaveCommand then
+		resetSaveCommand = Instance.new("TextChatCommand")
+		resetSaveCommand.Name = "ResetSaveCommand"
+		resetSaveCommand.PrimaryAlias = "/resetsave"
+		resetSaveCommand.Parent = commandsFolder
+	end
+
+	resetSaveCommand.Triggered:Connect(function(textSource: TextSource, _rawText: string)
+		if not textSource then return end
+		local player = Players:GetPlayerByUserId(textSource.UserId)
+		if not player then return end
+
+		handleResetSaveCommand(player, saveService)
+	end)
+
+	-- 3. Fallback listener via player.Chatted (ensures commands work in Studio even if LegacyChat is active)
+	local function hookPlayerChatted(player: Player)
+		player.Chatted:Connect(function(message: string)
+			local clean = string.gsub(message, "^%s*(.-)%s*$", "%1")
+			local lowerClean = string.lower(clean)
+
+			if string.sub(lowerClean, 1, 8) == "/unlock " or lowerClean == "/unlock" then
+				local argStr = string.sub(clean, 9)
+				handleUnlockCommand(player, argStr, saveService)
+			elseif lowerClean == "/resetsave" then
+				handleResetSaveCommand(player, saveService)
+			end
+		end)
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		hookPlayerChatted(player)
+	end
+	Players.PlayerAdded:Connect(hookPlayerChatted)
+
+	print("[DebugCommands] Studio debug commands registered successfully.")
+end
+
+return DebugCommands

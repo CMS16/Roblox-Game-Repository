@@ -209,24 +209,6 @@ local function retryDataStoreOperation<T>(operationName: string, operation: () -
 	return false, nil, lastError
 end
 
---[[
-	Sets up the in-game chat listener for Studio debugging commands.
-	Listens for `/resetsave` to wipe progress back to defaults when testing in Studio.
---]]
-local function setupChatCommands(player: Player)
-	player.Chatted:Connect(function(message: string)
-		local cleanMessage = string.lower(string.match(message, "^%s*(.-)%s*$") or "")
-		if cleanMessage == "/resetsave" then
-			if RunService:IsStudio() then
-				print(string.format("[SaveService] Studio chat command /resetsave received from %s.", player.Name))
-				SaveService:ResetSave(player)
-			else
-				warn(string.format("[SaveService] Command /resetsave from %s ignored: command is Studio-only.", player.Name))
-			end
-		end
-	end)
-end
-
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Service Lifecycle
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -278,13 +260,11 @@ function SaveService:Start()
 	for _, player in ipairs(Players:GetPlayers()) do
 		task.spawn(function()
 			self:LoadData(player)
-			setupChatCommands(player)
 		end)
 	end
 
 	Players.PlayerAdded:Connect(function(player: Player)
 		self:LoadData(player)
-		setupChatCommands(player)
 	end)
 
 	Players.PlayerRemoving:Connect(function(player: Player)
@@ -319,6 +299,13 @@ function SaveService:Start()
 		end
 		task.wait(2.5)
 	end)
+
+	-- 8. Studio Debug Commands (TextChatService & TextChatCommand)
+	-- Commands (/unlock <n>, /resetsave) are registered strictly in Roblox Studio for debugging.
+	if RunService:IsStudio() then
+		local DebugCommands = require(script.Parent:WaitForChild("DebugCommands"))
+		DebugCommands.Init(self)
+	end
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────

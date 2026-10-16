@@ -13,6 +13,7 @@ print("[MenuController] Module loading...")
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local GuiService = game:GetService("GuiService")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local SoundService = game:GetService("SoundService")
@@ -32,6 +33,11 @@ local HIDEABLE_CORE_GUI_TYPES = {
 local function setCoreGuiEnabled(enabled: boolean)
 	task.spawn(function()
 		for _, guiType in ipairs(HIDEABLE_CORE_GUI_TYPES) do
+			-- In Roblox Studio, keep Chat enabled so debug commands (/unlock, /resetsave) can be tested
+			if guiType == Enum.CoreGuiType.Chat and RunService:IsStudio() and not enabled then
+				continue
+			end
+
 			local attempts = 0
 			while attempts < 15 do
 				local ok = pcall(function()
@@ -42,7 +48,8 @@ local function setCoreGuiEnabled(enabled: boolean)
 				task.wait(0.2)
 			end
 		end
-		print(string.format("[MenuController] Game overlays (Chat/PlayerList/Backpack/EmotesMenu) enabled=%s.", tostring(enabled)))
+		print(string.format("[MenuController] Game overlays enabled=%s (Studio Chat preserved: %s).",
+			tostring(enabled), tostring(RunService:IsStudio())))
 	end)
 end
 
