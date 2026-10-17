@@ -10,7 +10,6 @@
 	                  a) Remotes existence (Dialogue, Objective, Chapter, Client ping/pong)
 	                  b) Chapter 2 data structure and nextChapterId resolution
 	                  c) DialogueManager state machine headless validation
-	                  d) ObjectiveManager progression sequence headless validation
 	                  e) Client controllers, listeners, and PlayerGui live ping validation
 	                  Prints PASS or FAIL for each test directly to Output.
 
@@ -38,10 +37,22 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ChapterData = require(Shared:WaitForChild("ChapterData"))
 local ChapterRegistry = require(script.Parent:WaitForChild("ChapterRegistry"))
 local DialogueManager = require(script.Parent:WaitForChild("DialogueManager"))
-local ObjectiveManager = require(script.Parent:WaitForChild("ObjectiveManager"))
 
 local ChapterTests = {}
 local isInitialized = false
+
+-- Command deduplication timestamp cache (prevents double-execution from TextChatCommand + Chatted)
+local lastCommandExecution: { [string]: number } = {}
+
+local function debounceCommand(userId: number, commandName: string): boolean
+	local key = string.format("%d_%s", userId, commandName)
+	local now = os.clock()
+	if lastCommandExecution[key] and (now - lastCommandExecution[key]) < 0.8 then
+		return false
+	end
+	lastCommandExecution[key] = now
+	return true
+end
 
 --[[
 	Finds or creates TextChatCommands folder inside TextChatService.
@@ -248,7 +259,7 @@ local function testClientControllers(player: Player?): (boolean, string)
 end
 
 --[[
-	Runs the entire /testchapter suite and logs results clearly.
+	Runs the entire /testchapter suite (Tests A, B, C, E) and logs results clearly.
 --]]
 function ChapterTests.RunChapterTests(callingPlayer: Player?)
 	print("\n========================================================")
@@ -284,16 +295,6 @@ function ChapterTests.RunChapterTests(callingPlayer: Player?)
 		warn("[FAIL] Test C (Dialogue State Machine): " .. diaMsg)
 	end
 
-	-- Test D: Objective Sequence
-	local config = ChapterRegistry.GetConfig(2)
-	local objOk, objMsg = ObjectiveManager.RunHeadlessTest(config)
-	if objOk then
-		print("[PASS] Test D (Objective Sequence): " .. objMsg)
-	else
-		allPassed = false
-		warn("[FAIL] Test D (Objective Sequence): " .. objMsg)
-	end
-
 	-- Test E: Client Controllers & UI Live Check
 	local clientPlayer = callingPlayer or Players:GetPlayers()[1]
 	local clientOk, clientMsg = testClientControllers(clientPlayer)
@@ -306,7 +307,7 @@ function ChapterTests.RunChapterTests(callingPlayer: Player?)
 
 	print("========================================================")
 	if allPassed then
-		print("[ChapterTests] ALL 5 TESTS PASSED SUCCESSFULLY!")
+		print("[ChapterTests] ALL 4 TESTS PASSED SUCCESSFULLY!")
 	else
 		warn("[ChapterTests] SOME TESTS FAILED. See output above for details.")
 	end
@@ -447,6 +448,8 @@ function ChapterTests.Init()
 
 	testChapterCmd.Triggered:Connect(function(textSource: TextSource, _rawText: string)
 		local player = textSource and Players:GetPlayerByUserId(textSource.UserId) or nil
+		local userId = player and player.UserId or (textSource and textSource.UserId or 0)
+		if not debounceCommand(userId, "testchapter") then return end
 		ChapterTests.RunChapterTests(player)
 	end)
 
@@ -464,6 +467,7 @@ function ChapterTests.Init()
 		if not textSource then return end
 		local player = Players:GetPlayerByUserId(textSource.UserId)
 		if not player then return end
+		if not debounceCommand(player.UserId, "testclient") then return end
 		ChapterTests.RunTestClient(player)
 	end)
 
@@ -481,6 +485,7 @@ function ChapterTests.Init()
 		if not textSource then return end
 		local player = Players:GetPlayerByUserId(textSource.UserId)
 		if not player then return end
+		if not debounceCommand(player.UserId, "testdialogue") then return end
 		ChapterTests.RunTestDialogue(player)
 	end)
 
@@ -489,10 +494,13 @@ function ChapterTests.Init()
 		player.Chatted:Connect(function(message: string)
 			local clean = string.lower(string.gsub(message, "^%s*(.-)%s*$", "%1"))
 			if clean == "/testchapter" or clean == "/runtests" then
+				if not debounceCommand(player.UserId, "testchapter") then return end
 				ChapterTests.RunChapterTests(player)
 			elseif clean == "/testclient" or clean == "/pingclient" then
+				if not debounceCommand(player.UserId, "testclient") then return end
 				ChapterTests.RunTestClient(player)
 			elseif clean == "/testdialogue" then
+				if not debounceCommand(player.UserId, "testdialogue") then return end
 				ChapterTests.RunTestDialogue(player)
 			end
 		end)

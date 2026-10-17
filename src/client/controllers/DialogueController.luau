@@ -111,7 +111,7 @@ local function buildUI(): ScreenGui
 	box.Parent = gui
 
 	local sizeConstraint = Instance.new("UISizeConstraint")
-	sizeConstraint.MaxWidth = 720
+	sizeConstraint.MaxSize = Vector2.new(720, math.huge)
 	sizeConstraint.Parent = box
 
 	local corner = Instance.new("UICorner")
@@ -204,7 +204,7 @@ local function buildUI(): ScreenGui
 	choicesFrame.Parent = gui
 
 	local choicesConstraint = Instance.new("UISizeConstraint")
-	choicesConstraint.MaxWidth = 720
+	choicesConstraint.MaxSize = Vector2.new(720, math.huge)
 	choicesConstraint.Parent = choicesFrame
 
 	local choicesLayout = Instance.new("UIListLayout")
@@ -265,7 +265,17 @@ function DialogueController:Init()
 	print("[DialogueController] Initializing...")
 	buildUI()
 	connectRemotes()
-	isInitialized = true
+
+	local guiReady = (dialogueGui ~= nil and dialogueGui.Parent ~= nil)
+	local listenerReady = (startDialogueEvent ~= nil)
+
+	if guiReady and listenerReady then
+		isInitialized = true
+		print("[DialogueController] Init complete: GUI built, listeners connected")
+	else
+		warn(string.format("[DialogueController] Init incomplete: guiReady=%s, listenerReady=%s",
+			tostring(guiReady), tostring(listenerReady)))
+	end
 end
 
 function DialogueController:Start()
@@ -279,6 +289,7 @@ function DialogueController:Start()
 
 	if #missing > 0 then
 		warn(string.format("[DialogueController] WARNING: Missing components at startup: %s", table.concat(missing, ", ")))
+		return
 	end
 
 	isStarted = true

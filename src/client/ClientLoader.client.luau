@@ -42,10 +42,13 @@ local function boot()
 	local DialogueController = require(controllers:WaitForChild("DialogueController"))
 	print("[ClientLoader] All controller modules required successfully.")
 
+	local bootErrors = 0
+
 	-- Init pass
 	local function safeInit(name: string, ctrl: any)
 		local ok, err = pcall(function() ctrl:Init() end)
 		if not ok then
+			bootErrors += 1
 			warn(string.format("[ClientLoader] ERROR during %s:Init() -> %s", name, tostring(err)))
 		else
 			print(string.format("[ClientLoader] %s:Init() OK", name))
@@ -56,6 +59,7 @@ local function boot()
 	local function safeStart(name: string, ctrl: any)
 		local ok, err = pcall(function() ctrl:Start() end)
 		if not ok then
+			bootErrors += 1
 			warn(string.format("[ClientLoader] ERROR during %s:Start() -> %s", name, tostring(err)))
 		else
 			print(string.format("[ClientLoader] %s:Start() OK", name))
@@ -114,7 +118,7 @@ local function boot()
 		end)
 	end
 
-	print("[ClientLoader] *** BOOT COMPLETE ***")
+	print(string.format("[ClientLoader] BOOT COMPLETE with %d error(s)", bootErrors))
 end
 
 -- Wrap the entire boot in xpcall so even require-time errors appear

@@ -114,6 +114,17 @@ function DebugCommands.Init(saveService: any)
 	print("[DebugCommands] Registering Studio debug commands (/unlock <n>, /resetsave)...")
 
 	local commandsFolder = getTextChatCommandsFolder()
+	local lastExecution: { [string]: number } = {}
+
+	local function debounceCommand(userId: number, commandName: string): boolean
+		local key = string.format("%d_%s", userId, commandName)
+		local now = os.clock()
+		if lastExecution[key] and (now - lastExecution[key]) < 0.8 then
+			return false
+		end
+		lastExecution[key] = now
+		return true
+	end
 
 	-- 1. Create TextChatCommand for /unlock
 	local unlockCommand = commandsFolder:FindFirstChild("UnlockCommand") :: TextChatCommand?
@@ -129,6 +140,7 @@ function DebugCommands.Init(saveService: any)
 		if not textSource then return end
 		local player = Players:GetPlayerByUserId(textSource.UserId)
 		if not player then return end
+		if not debounceCommand(player.UserId, "unlock") then return end
 
 		-- Extract chapter number after the command alias
 		local cleanText = string.gsub(rawText, "%s+", " ")
@@ -149,6 +161,7 @@ function DebugCommands.Init(saveService: any)
 		if not textSource then return end
 		local player = Players:GetPlayerByUserId(textSource.UserId)
 		if not player then return end
+		if not debounceCommand(player.UserId, "resetsave") then return end
 
 		handleResetSaveCommand(player, saveService)
 	end)
@@ -160,9 +173,11 @@ function DebugCommands.Init(saveService: any)
 			local lowerClean = string.lower(clean)
 
 			if string.sub(lowerClean, 1, 8) == "/unlock " or lowerClean == "/unlock" then
+				if not debounceCommand(player.UserId, "unlock") then return end
 				local argStr = string.sub(clean, 9)
 				handleUnlockCommand(player, argStr, saveService)
 			elseif lowerClean == "/resetsave" then
+				if not debounceCommand(player.UserId, "resetsave") then return end
 				handleResetSaveCommand(player, saveService)
 			end
 		end)
