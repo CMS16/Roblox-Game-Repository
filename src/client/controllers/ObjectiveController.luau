@@ -166,6 +166,13 @@ local function buildUI(): ScreenGui
 	end)
 
 	leaveBtn.Activated:Connect(function()
+		local okCSC, ChapterSelectController = pcall(function()
+			return require(script.Parent:WaitForChild("ChapterSelectController"))
+		end)
+		if okCSC and ChapterSelectController and ChapterSelectController.IsEndCardActive and ChapterSelectController:IsEndCardActive() then
+			return
+		end
+
 		print("[ObjectiveController] State change: Player requested RETURN TO MENU from Objective HUD.")
 		task.spawn(function()
 			local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -233,6 +240,13 @@ function ObjectiveController:Start()
 	local UserInputService = game:GetService("UserInputService")
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if not gameProcessed and (input.KeyCode == Enum.KeyCode.M) then
+			local okCSC, ChapterSelectController = pcall(function()
+				return require(script.Parent:WaitForChild("ChapterSelectController"))
+			end)
+			if okCSC and ChapterSelectController and ChapterSelectController.IsEndCardActive and ChapterSelectController:IsEndCardActive() then
+				return
+			end
+
 			if isVisible then
 				print("[ObjectiveController] M key pressed -> returning to menu.")
 				task.spawn(function()

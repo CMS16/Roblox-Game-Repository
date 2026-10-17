@@ -38,8 +38,21 @@ local lifecycleGui: ScreenGui? = nil
 local loadingFrame: Frame? = nil
 local loadingTitleLabel: TextLabel? = nil
 local endFrame: Frame? = nil
+local endCardFrame: Frame? = nil
+local endCardStroke: UIStroke? = nil
+local endCardAccentBar: Frame? = nil
+local endPreheaderLabel: TextLabel? = nil
 local endTitleLabel: TextLabel? = nil
-local endSubtitleLabel: TextLabel? = nil
+local endSummaryLabel: TextLabel? = nil
+local endNextChapterLabel: TextLabel? = nil
+local endContinueButton: TextButton? = nil
+
+local isEndCardActive = false
+local endInputConn: RBXScriptConnection? = nil
+local endSafetyTimerThread: thread? = nil
+local hasPressedContinue = false
+
+local handleContinuePressed: () -> ()
 
 --[[
 	Constructs the simple loading screen and chapter end screen inside PlayerGui.
@@ -51,7 +64,7 @@ local function buildLifecycleScreens()
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "ChapterLifecycleGui"
 	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 60
+	gui.DisplayOrder = 110 -- Above MenuFadeGui (100) so end card renders over black fade
 	gui.IgnoreGuiInset = true
 	gui.Enabled = true
 	gui.Parent = playerGui
@@ -112,71 +125,182 @@ local function buildLifecycleScreens()
 
 	loadingFrame = loadScreen
 
-	-- 2. End Screen Frame
+	-- 2. End Screen Frame (renders transparent full-bleed frame over solid black fade)
 	local endScreen = Instance.new("Frame")
 	endScreen.Name = "EndScreen"
 	endScreen.Size = UDim2.fromScale(1, 1)
 	endScreen.Position = UDim2.fromScale(0, 0)
-	endScreen.BackgroundColor3 = Constants.THEME.COLOR_BACKGROUND_DARK
-	endScreen.BackgroundTransparency = 0.1
+	endScreen.BackgroundTransparency = 1
 	endScreen.BorderSizePixel = 0
 	endScreen.Visible = false
 	endScreen.ZIndex = 65
 	endScreen.Parent = gui
 
-	local endContainer = Instance.new("Frame")
-	endContainer.Name = "EndContainer"
-	endContainer.AnchorPoint = Vector2.new(0.5, 0.5)
-	endContainer.Position = UDim2.fromScale(0.5, 0.5)
-	endContainer.Size = UDim2.new(0, 520, 0, 200)
-	endContainer.BackgroundTransparency = 1
-	endContainer.Parent = endScreen
+	-- Centered End Card panel matching menu & HUD styling
+	local endCard = Instance.new("Frame")
+	endCard.Name = "EndCard"
+	endCard.AnchorPoint = Vector2.new(0.5, 0.5)
+	endCard.Position = UDim2.fromScale(0.5, 0.5)
+	endCard.Size = UDim2.new(0, 520, 0, 310)
+	endCard.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
+	endCard.BackgroundTransparency = 1
+	endCard.BorderSizePixel = 0
+	endCard.ZIndex = 66
+	endCard.Parent = endScreen
+	endCardFrame = endCard
 
-	local endTag = Instance.new("TextLabel")
-	endTag.Name = "EndTag"
-	endTag.Size = UDim2.new(1, 0, 0, 20)
-	endTag.Position = UDim2.new(0, 0, 0, 10)
-	endTag.BackgroundTransparency = 1
-	endTag.Font = Constants.THEME.FONT_PREHEADER
-	endTag.TextSize = 14
-	endTag.TextColor3 = Constants.THEME.COLOR_ACCENT
-	endTag.Text = "[MISSION LOG ARCHIVED // RECORD UPDATED]"
-	endTag.Parent = endContainer
+	local cardCorner = Instance.new("UICorner")
+	cardCorner.CornerRadius = UDim.new(0, 6)
+	cardCorner.Parent = endCard
 
+	local cardStroke = Instance.new("UIStroke")
+	cardStroke.Name = "CardStroke"
+	cardStroke.Color = Constants.THEME.COLOR_PANEL_BORDER
+	cardStroke.Thickness = 1
+	cardStroke.Transparency = 1
+	cardStroke.Parent = endCard
+	endCardStroke = cardStroke
+
+	-- Left Amber Accent Indicator Bar (matches Objective HUD style)
+	local accentBar = Instance.new("Frame")
+	accentBar.Name = "AccentBar"
+	accentBar.Size = UDim2.new(0, 4, 1, 0)
+	accentBar.Position = UDim2.new(0, 0, 0, 0)
+	accentBar.BackgroundColor3 = Constants.THEME.COLOR_ACCENT
+	accentBar.BackgroundTransparency = 1
+	accentBar.BorderSizePixel = 0
+	accentBar.ZIndex = 67
+	accentBar.Parent = endCard
+	endCardAccentBar = accentBar
+
+	local barCorner = Instance.new("UICorner")
+	barCorner.CornerRadius = UDim.new(0, 4)
+	barCorner.Parent = accentBar
+
+	-- Card Inner Content Padding
+	local cardPadding = Instance.new("UIPadding")
+	cardPadding.PaddingTop = UDim.new(0, 28)
+	cardPadding.PaddingBottom = UDim.new(0, 24)
+	cardPadding.PaddingLeft = UDim.new(0, 36)
+	cardPadding.PaddingRight = UDim.new(0, 36)
+	cardPadding.Parent = endCard
+
+	local cardLayout = Instance.new("UIListLayout")
+	cardLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	cardLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	cardLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	cardLayout.Padding = UDim.new(0, 12)
+	cardLayout.Parent = endCard
+
+	-- 1. Small label: "CHAPTER COMPLETE"
+	local endPre = Instance.new("TextLabel")
+	endPre.Name = "EndPreheader"
+	endPre.LayoutOrder = 1
+	endPre.Size = UDim2.new(1, 0, 0, 18)
+	endPre.BackgroundTransparency = 1
+	endPre.Font = Constants.THEME.FONT_PREHEADER
+	endPre.TextSize = 13
+	endPre.TextColor3 = Constants.THEME.COLOR_ACCENT
+	endPre.Text = "CHAPTER COMPLETE"
+	endPre.TextTransparency = 1
+	endPre.ZIndex = 67
+	endPre.Parent = endCard
+	endPreheaderLabel = endPre
+
+	-- 2. Chapter title from ChapterData
 	local endTitle = Instance.new("TextLabel")
 	endTitle.Name = "EndTitle"
-	endTitle.Size = UDim2.new(1, 0, 0, 48)
-	endTitle.Position = UDim2.new(0, 0, 0, 36)
+	endTitle.LayoutOrder = 2
+	endTitle.Size = UDim2.new(1, 0, 0, 38)
 	endTitle.BackgroundTransparency = 1
 	endTitle.Font = Constants.THEME.FONT_TITLE
-	endTitle.TextSize = 42
+	endTitle.TextSize = 30
 	endTitle.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
 	endTitle.Text = "CHAPTER COMPLETE"
-	endTitle.Parent = endContainer
+	endTitle.TextTransparency = 1
+	endTitle.ZIndex = 67
+	endTitle.Parent = endCard
 	endTitleLabel = endTitle
 
-	local endSub = Instance.new("TextLabel")
-	endSub.Name = "EndSubtitle"
-	endSub.Size = UDim2.new(1, 0, 0, 28)
-	endSub.Position = UDim2.new(0, 0, 0, 90)
-	endSub.BackgroundTransparency = 1
-	endSub.Font = Constants.THEME.FONT_BODY
-	endSub.TextSize = 15
-	endSub.TextColor3 = Color3.fromRGB(180, 200, 190)
-	endSub.Text = "PROGRESS PERSISTED // NEXT CHAPTER UNLOCKED"
-	endSub.Parent = endContainer
-	endSubtitleLabel = endSub
+	-- 3. Placeholder line: "[PLACEHOLDER: chapter summary]"
+	local endSummary = Instance.new("TextLabel")
+	endSummary.Name = "EndSummary"
+	endSummary.LayoutOrder = 3
+	endSummary.Size = UDim2.new(1, 0, 0, 24)
+	endSummary.BackgroundTransparency = 1
+	endSummary.Font = Constants.THEME.FONT_BODY
+	endSummary.TextSize = 14
+	endSummary.TextColor3 = Constants.THEME.COLOR_TEXT_SECONDARY
+	endSummary.Text = "[PLACEHOLDER: chapter summary]"
+	endSummary.TextTransparency = 1
+	endSummary.ZIndex = 67
+	endSummary.Parent = endCard
+	endSummaryLabel = endSummary
 
-	local returnNotice = Instance.new("TextLabel")
-	returnNotice.Name = "ReturnNotice"
-	returnNotice.Size = UDim2.new(1, 0, 0, 20)
-	returnNotice.Position = UDim2.new(0, 0, 0, 130)
-	returnNotice.BackgroundTransparency = 1
-	returnNotice.Font = Constants.THEME.FONT_BODY
-	returnNotice.TextSize = 13
-	returnNotice.TextColor3 = Constants.THEME.COLOR_TEXT_MUTED
-	returnNotice.Text = "RETURNING TO COMMAND TERMINAL..."
-	returnNotice.Parent = endContainer
+	-- 4. Next chapter line: "NEXT: <next chapter title> UNLOCKED"
+	local endNext = Instance.new("TextLabel")
+	endNext.Name = "EndNextChapter"
+	endNext.LayoutOrder = 4
+	endNext.Size = UDim2.new(1, 0, 0, 22)
+	endNext.BackgroundTransparency = 1
+	endNext.Font = Constants.THEME.FONT_BODY
+	endNext.TextSize = 13
+	endNext.TextColor3 = Constants.THEME.COLOR_ACCENT
+	endNext.Text = ""
+	endNext.TextTransparency = 1
+	endNext.ZIndex = 67
+	endNext.Parent = endCard
+	endNextChapterLabel = endNext
+
+	-- Spacer before Continue button
+	local spacer = Instance.new("Frame")
+	spacer.Name = "Spacer"
+	spacer.LayoutOrder = 5
+	spacer.Size = UDim2.new(1, 0, 0, 6)
+	spacer.BackgroundTransparency = 1
+	spacer.Parent = endCard
+
+	-- 5. [ CONTINUE ] Button
+	local continueBtn = Instance.new("TextButton")
+	continueBtn.Name = "ContinueButton"
+	continueBtn.LayoutOrder = 6
+	continueBtn.Size = UDim2.new(0, 220, 0, 48)
+	continueBtn.BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG
+	continueBtn.BackgroundTransparency = 1
+	continueBtn.BorderSizePixel = 0
+	continueBtn.Font = Constants.THEME.FONT_BUTTON
+	continueBtn.TextSize = 15
+	continueBtn.TextColor3 = Constants.THEME.COLOR_BUTTON_START_TEXT
+	continueBtn.Text = "[ CONTINUE ]"
+	continueBtn.TextTransparency = 1
+	continueBtn.AutoButtonColor = false
+	continueBtn.ZIndex = 68
+	continueBtn.Parent = endCard
+	endContinueButton = continueBtn
+
+	local btnCorner = Instance.new("UICorner")
+	btnCorner.CornerRadius = UDim.new(0, 4)
+	btnCorner.Parent = continueBtn
+
+	continueBtn.MouseEnter:Connect(function()
+		if not hasPressedContinue and continueBtn.Active then
+			TweenService:Create(continueBtn, TweenInfo.new(0.15), {
+				BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_HOVER_BG,
+			}):Play()
+		end
+	end)
+
+	continueBtn.MouseLeave:Connect(function()
+		if not hasPressedContinue and continueBtn.Active then
+			TweenService:Create(continueBtn, TweenInfo.new(0.15), {
+				BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG,
+			}):Play()
+		end
+	end)
+
+	continueBtn.Activated:Connect(function()
+		handleContinuePressed()
+	end)
 
 	endFrame = endScreen
 	lifecycleGui = gui
@@ -269,6 +393,39 @@ function ChapterSelectController:Start()
 	end)
 end
 
+handleContinuePressed = function()
+	if hasPressedContinue then return end
+	hasPressedContinue = true
+
+	print("[EndScreen] Continue pressed")
+
+	if endSafetyTimerThread then
+		task.cancel(endSafetyTimerThread)
+		endSafetyTimerThread = nil
+	end
+
+	if endInputConn then
+		endInputConn:Disconnect()
+		endInputConn = nil
+	end
+
+	if endContinueButton then
+		endContinueButton.Active = false
+		endContinueButton.AutoButtonColor = false
+	end
+
+	-- Tell the server through the ContinueFromChapter RemoteEvent
+	local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+	local continueEv = remotesFolder and remotesFolder:FindFirstChild("ContinueFromChapter") :: RemoteEvent?
+	if continueEv then
+		continueEv:FireServer()
+	else
+		warn("[ChapterSelectController] ContinueFromChapter RemoteEvent not found!")
+	end
+
+	-- Keep screen black and wait for server's "ReturnedToMenu"
+end
+
 --[[
 	Handles client state transitions triggered by the server ChapterService.
 --]]
@@ -294,30 +451,199 @@ function ChapterSelectController:HandleLifecycleState(payload: { State: string, 
 		isRequestingPlay = false
 
 	elseif state == "Completed" then
-		ObjectiveController:Hide()
-		if endTitleLabel and payload.Title then
-			endTitleLabel.Text = string.format("%s COMPLETE", string.upper(payload.Title))
-		end
-		if endSubtitleLabel then
-			if payload.NextChapterId then
-				endSubtitleLabel.Text = string.format("PROGRESS PERSISTED // CHAPTER %d AUTHORIZED", payload.NextChapterId)
-			else
-				endSubtitleLabel.Text = "FINAL MISSION ARCHIVE COMPLETE // PROGRESS PERSISTED"
-			end
-		end
-		if endFrame then
-			endFrame.Visible = true
+		isEndCardActive = true
+		hasPressedContinue = false
+
+		-- 1. Freeze the player (WalkSpeed/JumpPower 0), hide objective HUD, return button, and dialogue box.
+		-- Ignore M key and Esc leave shortcut during this sequence.
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = 0
+			humanoid.JumpPower = 0
+			humanoid.JumpHeight = 0
 		end
 
+		ObjectiveController:Hide()
+		local okDia, DialogueController = pcall(function()
+			return require(script.Parent:WaitForChild("DialogueController"))
+		end)
+		if okDia and DialogueController then
+			DialogueController:FinishDialogue(false)
+		end
+
+		-- 2. Fade the screen to black over 0.8s using existing single fade overlay
+		task.spawn(function()
+			MenuController:FadeToBlack(0.8)
+
+			-- 3. On the black screen show end card
+			print("[EndScreen] Showing end card")
+
+			local chapterId = payload.ChapterId or 1
+			local chapterMeta = ChapterData.GetChapterById(chapterId)
+			local chapterTitle = chapterMeta and string.upper(chapterMeta.title) or (payload.Title and string.upper(payload.Title) or "CHAPTER COMPLETE")
+
+			if endTitleLabel then
+				endTitleLabel.Text = chapterTitle
+				endTitleLabel.TextTransparency = 1
+			end
+
+			if endPreheaderLabel then
+				endPreheaderLabel.Text = "CHAPTER COMPLETE"
+				endPreheaderLabel.TextTransparency = 1
+			end
+
+			if endSummaryLabel then
+				endSummaryLabel.Text = "[PLACEHOLDER: chapter summary]"
+				endSummaryLabel.TextTransparency = 1
+			end
+
+			if endNextChapterLabel then
+				local nextId = payload.NextChapterId or (chapterMeta and chapterMeta.nextChapterId)
+				if nextId then
+					local nextMeta = ChapterData.GetChapterById(nextId)
+					local nextTitle = nextMeta and string.upper(nextMeta.title) or string.format("CHAPTER %d", nextId)
+					endNextChapterLabel.Text = string.format("NEXT: %s UNLOCKED", nextTitle)
+					endNextChapterLabel.Visible = true
+				else
+					endNextChapterLabel.Text = ""
+					endNextChapterLabel.Visible = false
+				end
+				endNextChapterLabel.TextTransparency = 1
+			end
+
+			if endContinueButton then
+				endContinueButton.Active = true
+				endContinueButton.AutoButtonColor = false
+				endContinueButton.BackgroundTransparency = 1
+				endContinueButton.TextTransparency = 1
+			end
+
+			if endCardFrame then
+				endCardFrame.BackgroundTransparency = 1
+			end
+			if endCardStroke then
+				endCardStroke.Transparency = 1
+			end
+			if endCardAccentBar then
+				endCardAccentBar.BackgroundTransparency = 1
+			end
+
+			if endFrame then
+				endFrame.Visible = true
+			end
+
+			-- Fade card in over 0.6s
+			if endCardFrame then
+				TweenService:Create(endCardFrame, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					BackgroundTransparency = 0.05,
+				}):Play()
+			end
+			if endCardStroke then
+				TweenService:Create(endCardStroke, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Transparency = 0.2,
+				}):Play()
+			end
+			if endCardAccentBar then
+				TweenService:Create(endCardAccentBar, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					BackgroundTransparency = 0,
+				}):Play()
+			end
+
+			-- Text elements staggered by 0.15s using TweenService
+			if endPreheaderLabel then
+				TweenService:Create(endPreheaderLabel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					TextTransparency = 0,
+				}):Play()
+			end
+
+			task.delay(0.15, function()
+				if isEndCardActive and endTitleLabel then
+					TweenService:Create(endTitleLabel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						TextTransparency = 0,
+					}):Play()
+				end
+			end)
+
+			task.delay(0.30, function()
+				if isEndCardActive and endSummaryLabel then
+					TweenService:Create(endSummaryLabel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						TextTransparency = 0,
+					}):Play()
+				end
+			end)
+
+			task.delay(0.45, function()
+				if isEndCardActive and endNextChapterLabel and endNextChapterLabel.Visible then
+					TweenService:Create(endNextChapterLabel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						TextTransparency = 0,
+					}):Play()
+				end
+			end)
+
+			task.delay(0.60, function()
+				if isEndCardActive and endContinueButton then
+					TweenService:Create(endContinueButton, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						BackgroundTransparency = 0,
+						TextTransparency = 0,
+					}):Play()
+				end
+			end)
+
+			-- Keyboard and gamepad input listeners: Enter, KeypadEnter, Space
+			local UserInputService = game:GetService("UserInputService")
+			if endInputConn then
+				endInputConn:Disconnect()
+			end
+			endInputConn = UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+				if not isEndCardActive or hasPressedContinue then return end
+				if input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.KeypadEnter or input.KeyCode == Enum.KeyCode.Space then
+					handleContinuePressed()
+				end
+			end)
+
+			-- 4. Safety net: auto-continue after 90s of no input
+			endSafetyTimerThread = task.delay(90, function()
+				if isEndCardActive and not hasPressedContinue then
+					print("[EndScreen] 90s safety timeout reached; auto-continuing.")
+					handleContinuePressed()
+				end
+			end)
+		end)
+
 	elseif state == "ReturnedToMenu" then
+		isEndCardActive = false
+		hasPressedContinue = false
+
+		if endSafetyTimerThread then
+			task.cancel(endSafetyTimerThread)
+			endSafetyTimerThread = nil
+		end
+		if endInputConn then
+			endInputConn:Disconnect()
+			endInputConn = nil
+		end
+
 		if endFrame then
 			endFrame.Visible = false
 		end
 		if loadingFrame then
 			loadingFrame.Visible = false
 		end
+
+		-- Restore player movement properties if character still exists
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = 16
+			humanoid.JumpPower = 50
+			humanoid.JumpHeight = 7.2
+		end
+
 		ObjectiveController:Hide()
 		isRequestingPlay = false
+
+		print("[EndScreen] Returned to menu")
 
 		-- Restore main menu and camera drift via MenuController:ReturnToMenu()
 		MenuController:ReturnToMenu()
@@ -448,6 +774,13 @@ function ChapterSelectController:HandleLaunchFailure(chapterId: number, reason: 
 
 	warn(string.format("[ChapterSelectController] [LAUNCH FAILURE] Chapter %d could not be launched. Reason: %s",
 		chapterId, reason))
+end
+
+--[[
+	Returns true if the end card is currently active.
+--]]
+function ChapterSelectController:IsEndCardActive(): boolean
+	return isEndCardActive
 end
 
 print("[ChapterSelectController] Module loaded.")

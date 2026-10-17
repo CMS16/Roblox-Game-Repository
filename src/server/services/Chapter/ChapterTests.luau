@@ -85,6 +85,7 @@ local function testRemotes(): (boolean, string)
 		{ name = "PlayChapter", className = "RemoteFunction" },
 		{ name = "LeaveChapter", className = "RemoteFunction" },
 		{ name = "ChapterLifecycle", className = "RemoteEvent" },
+		{ name = "ContinueFromChapter", className = "RemoteEvent" },
 		{ name = "ClientPing", className = "RemoteEvent" },
 		{ name = "ClientPong", className = "RemoteEvent" },
 	}

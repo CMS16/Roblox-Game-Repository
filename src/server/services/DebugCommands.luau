@@ -98,6 +98,31 @@ local function handleResetSaveCommand(player: Player, saveService: any)
 end
 
 --[[
+	Handles the `/finishchapter` command logic for a given player.
+	Instantly triggers completion of the player's active chapter session
+	via the identical code path as the real chapter end trigger.
+--]]
+local function handleFinishChapterCommand(player: Player)
+	local ok, ChapterService = pcall(function()
+		return require(script.Parent:WaitForChild("ChapterService"))
+	end)
+	if not ok or not ChapterService then
+		warn("[DebugCommands] /finishchapter failed: ChapterService not found.")
+		return
+	end
+
+	local activeChapterId = ChapterService:GetCurrentChapter(player)
+	if not activeChapterId then
+		warn(string.format("[DebugCommands] /finishchapter failed for %s: player is not in an active chapter session.", player.Name))
+		return
+	end
+
+	print(string.format("[DebugCommands] [STUDIO] /finishchapter triggered for %s (Chapter %d). Completing chapter...",
+		player.Name, activeChapterId))
+	ChapterService:CompleteChapter(player, activeChapterId)
+end
+
+--[[
 	Initializes the Studio debug commands using TextChatService.TextChatCommand.
 	Outside Studio, this function exits immediately and registers nothing.
 --]]
@@ -111,7 +136,7 @@ function DebugCommands.Init(saveService: any)
 	if isInitialized then return end
 	isInitialized = true
 
-	print("[DebugCommands] Registering Studio debug commands (/unlock <n>, /resetsave)...")
+	print("[DebugCommands] Registering Studio debug commands (/unlock <n>, /resetsave, /finishchapter)...")
 
 	local commandsFolder = getTextChatCommandsFolder()
 	local lastExecution: { [string]: number } = {}
@@ -166,7 +191,26 @@ function DebugCommands.Init(saveService: any)
 		handleResetSaveCommand(player, saveService)
 	end)
 
-	-- 3. Fallback listener via player.Chatted (ensures commands work in Studio even if LegacyChat is active)
+	-- 3. Create TextChatCommand for /finishchapter
+	local finishChapterCommand = commandsFolder:FindFirstChild("FinishChapterCommand") :: TextChatCommand?
+	if not finishChapterCommand then
+		finishChapterCommand = Instance.new("TextChatCommand")
+		finishChapterCommand.Name = "FinishChapterCommand"
+		finishChapterCommand.PrimaryAlias = "/finishchapter"
+		finishChapterCommand.SecondaryAlias = "/completechapter"
+		finishChapterCommand.Parent = commandsFolder
+	end
+
+	finishChapterCommand.Triggered:Connect(function(textSource: TextSource, _rawText: string)
+		if not textSource then return end
+		local player = Players:GetPlayerByUserId(textSource.UserId)
+		if not player then return end
+		if not debounceCommand(player.UserId, "finishchapter") then return end
+
+		handleFinishChapterCommand(player)
+	end)
+
+	-- 4. Fallback listener via player.Chatted (ensures commands work in Studio even if LegacyChat is active)
 	local function hookPlayerChatted(player: Player)
 		player.Chatted:Connect(function(message: string)
 			local clean = string.gsub(message, "^%s*(.-)%s*$", "%1")
@@ -179,6 +223,9 @@ function DebugCommands.Init(saveService: any)
 			elseif lowerClean == "/resetsave" then
 				if not debounceCommand(player.UserId, "resetsave") then return end
 				handleResetSaveCommand(player, saveService)
+			elseif lowerClean == "/finishchapter" or lowerClean == "/completechapter" then
+				if not debounceCommand(player.UserId, "finishchapter") then return end
+				handleFinishChapterCommand(player)
 			end
 		end)
 	end
@@ -188,7 +235,7 @@ function DebugCommands.Init(saveService: any)
 	end
 	Players.PlayerAdded:Connect(hookPlayerChatted)
 
-	print("[DebugCommands] Studio debug commands registered successfully.")
+	print("[DebugCommands] Studio debug commands registered successfully (/unlock, /resetsave, /finishchapter).")
 end
 
 return DebugCommands

@@ -32,6 +32,9 @@ local activeChapters: { [number]: number } = {}
 -- Guard against double-starting: [userId] = true while loading
 local isChapterLoading: { [number]: boolean } = {}
 
+-- Session state tracking: [userId] = "Loading" | "Playing" | "Completed"
+local chapterSessionStates: { [number]: string } = {}
+
 -- Respawn connection tracking: [userId] = RBXScriptConnection
 local characterRespawnConns: { [number]: RBXScriptConnection } = {}
 
@@ -39,6 +42,7 @@ local characterRespawnConns: { [number]: RBXScriptConnection } = {}
 local playChapterFunction: RemoteFunction
 local leaveChapterFunction: RemoteFunction
 local chapterLifecycleEvent: RemoteEvent
+local continueFromChapterEvent: RemoteEvent
 
 --[[
 	Ensures RemoteInstances for chapter lifecycle control exist in ReplicatedStorage.Remotes.
@@ -70,6 +74,13 @@ local function ensureRemotes()
 		chapterLifecycleEvent = Instance.new("RemoteEvent")
 		chapterLifecycleEvent.Name = "ChapterLifecycle"
 		chapterLifecycleEvent.Parent = folder
+	end
+
+	continueFromChapterEvent = folder:FindFirstChild("ContinueFromChapter") :: RemoteEvent
+	if not continueFromChapterEvent then
+		continueFromChapterEvent = Instance.new("RemoteEvent")
+		continueFromChapterEvent.Name = "ContinueFromChapter"
+		continueFromChapterEvent.Parent = folder
 	end
 end
 
@@ -104,7 +115,12 @@ function ChapterService:Start()
 		return self:LeaveChapter(player)
 	end
 
-	-- 3. Cleanup on player disconnect
+	-- 3. Bind RemoteEvent for player continuing from chapter end card
+	continueFromChapterEvent.OnServerEvent:Connect(function(player: Player)
+		self:HandleContinueFromChapter(player)
+	end)
+
+	-- 4. Cleanup on player disconnect
 	Players.PlayerRemoving:Connect(function(player: Player)
 		self:UnloadChapter(player)
 	end)
@@ -128,12 +144,14 @@ function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 		return false
 	end
 	isChapterLoading[userId] = true
+	chapterSessionStates[userId] = "Loading"
 
 	-- 2. Verify chapter exists in registry
 	local chapterInfo = ChapterData.GetChapterById(chapterId)
 	if not chapterInfo then
 		warn(string.format("[ChapterService] Chapter %d does not exist in ChapterData.", chapterId))
 		isChapterLoading[userId] = nil
+		chapterSessionStates[userId] = nil
 		return false
 	end
 
@@ -145,6 +163,7 @@ function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 	if not isUnlocked then
 		warn(string.format("[ChapterService] %s attempted to play locked Chapter %d.", player.Name, chapterId))
 		isChapterLoading[userId] = nil
+		chapterSessionStates[userId] = nil
 		return false
 	end
 
@@ -198,6 +217,7 @@ function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 
 		-- 10. Update tracking states
 		activeChapters[userId] = chapterId
+		chapterSessionStates[userId] = "Playing"
 		isChapterLoading[userId] = nil
 
 		-- 11. Notify client that chapter is now running (hides loading screen, hides main menu, enables camera)
@@ -218,6 +238,7 @@ function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 			chapterId, player.Name, tostring(loadErr)))
 		self:UnloadChapter(player)
 		activeChapters[userId] = nil
+		chapterSessionStates[userId] = nil
 		isChapterLoading[userId] = nil
 		return false
 	end
@@ -236,6 +257,13 @@ end
 --]]
 function ChapterService:LeaveChapter(player: Player): boolean
 	local userId = player.UserId
+
+	-- If session is already completed, LeaveChapter behaves the same as ContinueFromChapter
+	if chapterSessionStates[userId] == "Completed" then
+		self:HandleContinueFromChapter(player)
+		return true
+	end
+
 	print(string.format("[ChapterService] Player %s requested to LEAVE chapter (abort mission).", player.Name))
 
 	-- 1. Unload map and cleanup chapter session
@@ -243,6 +271,7 @@ function ChapterService:LeaveChapter(player: Player): boolean
 
 	-- 2. Reset double-start guard and chapter state
 	activeChapters[userId] = nil
+	chapterSessionStates[userId] = nil
 	isChapterLoading[userId] = nil
 
 	-- 3. Notify client that it returned to menu
@@ -258,12 +287,15 @@ end
 	Handles chapter completion:
 	- Marks chapter completed in SaveService
 	- Unlocks the next chapter using `nextChapterId` from ChapterData (never assumes id + 1!)
-	- Shows end screen to client
-	- Cleans up chapter environment and returns player to main menu
+	- Shows end card to client
+	- Keeps map and character loaded until ContinueFromChapter arrives (or 90s safety + 10s grace timeout)
 --]]
 function ChapterService:CompleteChapter(player: Player, chapterId: number)
 	local userId = player.UserId
 	if activeChapters[userId] ~= chapterId then return end
+	if chapterSessionStates[userId] == "Completed" then return end
+
+	chapterSessionStates[userId] = "Completed"
 
 	local chapterInfo = ChapterData.GetChapterById(chapterId)
 	local saveService = getSaveService()
@@ -286,7 +318,10 @@ function ChapterService:CompleteChapter(player: Player, chapterId: number)
 	-- Force an immediate save to persist progression
 	saveService:SaveData(player, true)
 
-	-- 3. Notify client to display simple end screen
+	-- 3. Cleanup objective validation so no world triggers re-fire while waiting
+	ObjectiveManager.Cleanup()
+
+	-- 4. Notify client to display end screen
 	chapterLifecycleEvent:FireClient(player, {
 		State = "Completed",
 		ChapterId = chapterId,
@@ -294,16 +329,43 @@ function ChapterService:CompleteChapter(player: Player, chapterId: number)
 		NextChapterId = nextId,
 	})
 
-	-- 4. Allow end screen to display for 4.5 seconds before returning to menu
-	task.delay(4.5, function()
-		if player.Parent then
-			self:UnloadChapter(player)
-			chapterLifecycleEvent:FireClient(player, {
-				State = "ReturnedToMenu",
-			})
-			print(string.format("[ChapterService] Returned %s to Main Menu after chapter completion.", player.Name))
+	-- 5. Safety timeout: auto-continue after 90s + 10s grace = 100s if no input received
+	task.delay(100, function()
+		if player.Parent and chapterSessionStates[userId] == "Completed" then
+			print(string.format("[ChapterService] Safety timeout reached for %s. Auto-continuing to menu.", player.Name))
+			self:HandleContinueFromChapter(player)
 		end
 	end)
+end
+
+--[[
+	Handles continuation back to the menu following chapter completion:
+	- Validates that the calling player has an active session in the 'Completed' state
+	- Ignores invalid calls and repeated requests
+	- Unloads the chapter map and player character
+	- Resets session tracking and double-start guards
+	- Fires ReturnedToMenu to client
+	- Never grants or revokes completion in this path
+--]]
+function ChapterService:HandleContinueFromChapter(player: Player)
+	local userId = player.UserId
+	if chapterSessionStates[userId] ~= "Completed" then
+		return
+	end
+
+	print(string.format("[ChapterService] ContinueFromChapter validated for %s.", player.Name))
+
+	-- Transition out of Completed state immediately to prevent re-entrancy / double unload
+	chapterSessionStates[userId] = nil
+
+	-- Unload map, character, and resources
+	self:UnloadChapter(player)
+
+	-- Fire ReturnedToMenu to client
+	chapterLifecycleEvent:FireClient(player, {
+		State = "ReturnedToMenu",
+	})
+	print(string.format("[ChapterService] Returned %s to Main Menu after chapter completion.", player.Name))
 end
 
 --[[
@@ -329,6 +391,7 @@ function ChapterService:UnloadChapter(player: Player)
 	end
 
 	activeChapters[userId] = nil
+	chapterSessionStates[userId] = nil
 	isChapterLoading[userId] = nil
 	print(string.format("[ChapterService] Successfully unloaded chapter session for %s.", player.Name))
 end

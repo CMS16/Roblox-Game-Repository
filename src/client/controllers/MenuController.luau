@@ -584,32 +584,47 @@ local function transitionScreens(
 	fadeScreen(incomingRoot, 0, TRANSITION_TWEEN_INFO)
 
 	local completedCount = 0
+	local hasTriggeredCompleted = false
+
 	local function checkDone()
 		if currentTransitionSessionId ~= sessionId then return end
 		completedCount += 1
-		if completedCount >= 2 then
+		if completedCount >= 2 and not hasTriggeredCompleted then
+			hasTriggeredCompleted = true
 			isTransitioning = false
+			activeScreenTweens[outgoingRoot] = nil
+			activeScreenTweens[incomingRoot] = nil
 			if onCompleted then
 				onCompleted()
 			end
 		end
 	end
 
-	outgoingPosTween.Completed:Connect(function(state)
+	local outgoingConn: RBXScriptConnection? = nil
+	outgoingConn = outgoingPosTween.Completed:Connect(function(state)
+		if outgoingConn then
+			outgoingConn:Disconnect()
+			outgoingConn = nil
+		end
 		if currentTransitionSessionId == sessionId then
 			if state == Enum.PlaybackState.Completed then
 				outgoingRoot.Visible = false
+				checkDone()
 			end
-			checkDone()
 		end
 	end)
 
-	incomingPosTween.Completed:Connect(function(state)
+	local incomingConn: RBXScriptConnection? = nil
+	incomingConn = incomingPosTween.Completed:Connect(function(state)
+		if incomingConn then
+			incomingConn:Disconnect()
+			incomingConn = nil
+		end
 		if currentTransitionSessionId == sessionId then
 			if state == Enum.PlaybackState.Completed then
 				restoreOriginalTransparencies(incomingRoot)
+				checkDone()
 			end
-			checkDone()
 		end
 	end)
 
@@ -618,11 +633,14 @@ local function transitionScreens(
 
 	-- Safety timeout fallback in case of unexpected thread interruption
 	task.delay(TRANSITION_DURATION + 0.15, function()
-		if currentTransitionSessionId == sessionId and isTransitioning then
+		if currentTransitionSessionId == sessionId and not hasTriggeredCompleted then
+			hasTriggeredCompleted = true
 			warn("[MenuController] Transition safety timeout triggered; clearing lock.")
 			isTransitioning = false
 			outgoingRoot.Visible = false
 			restoreOriginalTransparencies(incomingRoot)
+			activeScreenTweens[outgoingRoot] = nil
+			activeScreenTweens[incomingRoot] = nil
 			if onCompleted then
 				onCompleted()
 			end
@@ -917,18 +935,28 @@ function MenuController:StartCameraPan()
 	end
 
 	-- 2. Find and sort waypoints in MenuCameraPath
-	local pathFolder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME)
+	-- Yield up to 5s for the waypoint folder to replicate on first boot
+	local pathFolder = (workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME) or workspace:WaitForChild(Constants.CAMERA.PATH_FOLDER_NAME, 5)) :: Folder?
 	if not pathFolder then
 		warn(string.format("[MenuController] Workspace.%s missing – using calculated fallback CFrame.", Constants.CAMERA.PATH_FOLDER_NAME))
 		camera.CFrame = getLookAtCFrame(Vector3.new(0, 20, 55))
 		return
 	end
 
+	-- Wait up to 5s for waypoint child parts to replicate into MenuCameraPath
 	local waypoints: { BasePart } = {}
-	for _, child in ipairs(pathFolder:GetChildren()) do
-		if child:IsA("BasePart") then
-			table.insert(waypoints, child)
+	local startWait = os.clock()
+	while (os.clock() - startWait) < 5 do
+		table.clear(waypoints)
+		for _, child in ipairs(pathFolder:GetChildren()) do
+			if child:IsA("BasePart") then
+				table.insert(waypoints, child)
+			end
 		end
+		if #waypoints >= 2 then
+			break
+		end
+		task.wait(0.1)
 	end
 
 	table.sort(waypoints, function(a, b)
