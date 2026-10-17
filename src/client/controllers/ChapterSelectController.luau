@@ -379,6 +379,7 @@ function ChapterSelectController:SelectChapter(chapterId: number)
 	isRequestingPlay = true
 	print(string.format("[ChapterSelectController] State change: Requesting play for Chapter %d...", chapterId))
 
+	task.spawn(function()
 		local MenuController = require(script.Parent:WaitForChild("MenuController"))
 
 		-- (1) Screen fades to black over 0.5s
@@ -455,5 +456,7 @@ function ChapterSelectController:HandleLaunchFailure(chapterId: number, reason: 
 	warn(string.format("[ChapterSelectController] [LAUNCH FAILURE] Chapter %d could not be launched. Reason: %s",
 		chapterId, reason))
 end
+
+print("[ChapterSelectController] Module loaded.")
 
 return ChapterSelectController
