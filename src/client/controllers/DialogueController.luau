@@ -34,6 +34,8 @@ local currentLineIndex = 1
 local isDialogueActive = false
 local isWaitingForChoice = false
 local isClosing = false
+local isInitialized = false
+local isStarted = false
 
 -- Player movement freeze tracking
 local originalWalkSpeed = 16
@@ -225,29 +227,45 @@ local function buildUI(): ScreenGui
 end
 
 --[[
-	Connects remotes reliably at startup without giving up on timeouts.
+	Connects remotes reliably at startup.
 --]]
 local function connectRemotes()
-	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
-	startDialogueEvent = remotesFolder:WaitForChild("StartDialogue") :: RemoteEvent
-	submitChoiceEvent = remotesFolder:WaitForChild("SubmitDialogueChoice") :: RemoteEvent
-	dialogueFinishedEvent = remotesFolder:WaitForChild("DialogueFinished") :: RemoteEvent
-	dialogueOpenedEvent = remotesFolder:WaitForChild("DialogueOpened") :: RemoteEvent
+	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
+	if not remotesFolder then
+		warn("[DialogueController] ReplicatedStorage.Remotes not found within 15s!")
+		return
+	end
 
-	startDialogueEvent.OnClientEvent:Connect(function(payload: any)
-		if typeof(payload) == "table" and payload.lines then
-			DialogueController:OnStartDialogue(payload)
-		end
-	end)
+	startDialogueEvent = remotesFolder:WaitForChild("StartDialogue", 15) :: RemoteEvent?
+	submitChoiceEvent = remotesFolder:WaitForChild("SubmitDialogueChoice", 15) :: RemoteEvent?
+	dialogueFinishedEvent = remotesFolder:WaitForChild("DialogueFinished", 15) :: RemoteEvent?
+	dialogueOpenedEvent = remotesFolder:WaitForChild("DialogueOpened", 15) :: RemoteEvent?
 
-	dialogueFinishedEvent.OnClientEvent:Connect(function()
-		DialogueController:FinishDialogue(false)
-	end)
+	if startDialogueEvent then
+		startDialogueEvent.OnClientEvent:Connect(function(payload: any)
+			if typeof(payload) == "table" and payload.lines then
+				DialogueController:OnStartDialogue(payload)
+			else
+				warn("[DialogueController] Invalid StartDialogue payload received:", tostring(payload))
+			end
+		end)
+		print("[DialogueController] Hooked StartDialogue remote event listener.")
+	else
+		warn("[DialogueController] Failed to hook: StartDialogue RemoteEvent not found!")
+	end
+
+	if dialogueFinishedEvent then
+		dialogueFinishedEvent.OnClientEvent:Connect(function()
+			DialogueController:FinishDialogue(false)
+		end)
+	end
 end
 
 function DialogueController:Init()
+	print("[DialogueController] Initializing...")
 	buildUI()
 	connectRemotes()
+	isInitialized = true
 end
 
 function DialogueController:Start()
@@ -257,11 +275,13 @@ function DialogueController:Start()
 	if not startDialogueEvent then table.insert(missing, "StartDialogue RemoteEvent") end
 	if not submitChoiceEvent then table.insert(missing, "SubmitDialogueChoice RemoteEvent") end
 	if not dialogueFinishedEvent then table.insert(missing, "DialogueFinished RemoteEvent") end
+	if not dialogueOpenedEvent then table.insert(missing, "DialogueOpened RemoteEvent") end
 
 	if #missing > 0 then
 		warn(string.format("[DialogueController] WARNING: Missing components at startup: %s", table.concat(missing, ", ")))
 	end
 
+	isStarted = true
 	print("[DialogueController] Ready, listening for StartDialogue")
 end
 
@@ -479,6 +499,21 @@ function DialogueController:FinishDialogue(notifyServer: boolean?)
 
 	isClosing = false
 	print("[DialogueController] Dialogue sequence closed.")
+end
+
+--[[
+	Returns status diagnostics for /testclient ping validation.
+--]]
+function DialogueController:GetStatus(): { [string]: any }
+	return {
+		initialized = isInitialized,
+		started = isStarted,
+		listening = (startDialogueEvent ~= nil),
+		guiExists = (dialogueGui ~= nil and dialogueGui.Parent ~= nil),
+		guiEnabled = (dialogueGui ~= nil and dialogueGui.Enabled == true),
+		boxExists = (dialogBox ~= nil and dialogBox.Parent ~= nil),
+		isDialogueActive = isDialogueActive,
+	}
 end
 
 return DialogueController

@@ -93,6 +93,20 @@ local function ensureRemotes()
 		dialogueOpenedEvent.Parent = folder
 	end
 
+	local clientPingEvent = folder:FindFirstChild("ClientPing") :: RemoteEvent
+	if not clientPingEvent then
+		clientPingEvent = Instance.new("RemoteEvent")
+		clientPingEvent.Name = "ClientPing"
+		clientPingEvent.Parent = folder
+	end
+
+	local clientPongEvent = folder:FindFirstChild("ClientPong") :: RemoteEvent
+	if not clientPongEvent then
+		clientPongEvent = Instance.new("RemoteEvent")
+		clientPongEvent.Name = "ClientPong"
+		clientPongEvent.Parent = folder
+	end
+
 	-- Initialize Studio-only test commands if in Studio
 	if RunService:IsStudio() then
 		task.spawn(function()

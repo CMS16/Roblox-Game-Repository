@@ -20,7 +20,6 @@ local Remotes = require(Shared:WaitForChild("Remotes"))
 local ChapterData = require(Shared:WaitForChild("ChapterData"))
 
 local ObjectiveController = require(script.Parent:WaitForChild("ObjectiveController"))
-local DialogueController = require(script.Parent:WaitForChild("DialogueController"))
 
 type ChapterInfo = Types.ChapterInfo
 
@@ -245,10 +244,6 @@ function ChapterSelectController:Init()
 	print("[ChapterSelectController] Initializing...")
 	buildLifecycleScreens()
 
-	-- Initialize dependent Phase 5 controllers
-	ObjectiveController:Init()
-	DialogueController:Init()
-
 	-- Listen for ChapterLifecycle RemoteEvent
 	task.spawn(function()
 		local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
@@ -267,8 +262,6 @@ end
 
 function ChapterSelectController:Start()
 	print("[ChapterSelectController] Starting...")
-	ObjectiveController:Start()
-	DialogueController:Start()
 
 	-- Pre-fetch progress in background on startup
 	task.spawn(function()

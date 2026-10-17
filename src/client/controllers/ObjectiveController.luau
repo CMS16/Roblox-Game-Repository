@@ -23,6 +23,8 @@ local hudFrame: Frame? = nil
 local objectiveTextLabel: TextLabel? = nil
 local countLabel: TextLabel? = nil
 local isVisible = false
+local isInitialized = false
+local isStarted = false
 
 --[[
 	Constructs the on-screen Objective HUD inside PlayerGui.
@@ -188,19 +190,31 @@ end
 local objectiveUpdateEvent: RemoteEvent? = nil
 
 local function connectRemotes()
-	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes")
-	objectiveUpdateEvent = remotesFolder:WaitForChild("ObjectiveUpdate") :: RemoteEvent
+	local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
+	if not remotesFolder then
+		warn("[ObjectiveController] ReplicatedStorage.Remotes not found within 15s!")
+		return
+	end
 
-	objectiveUpdateEvent.OnClientEvent:Connect(function(payload: any)
-		if typeof(payload) == "table" then
-			ObjectiveController:DisplayObjective(payload.description, payload.index, payload.total)
-		end
-	end)
+	objectiveUpdateEvent = remotesFolder:WaitForChild("ObjectiveUpdate", 15) :: RemoteEvent?
+
+	if objectiveUpdateEvent then
+		objectiveUpdateEvent.OnClientEvent:Connect(function(payload: any)
+			if typeof(payload) == "table" then
+				ObjectiveController:DisplayObjective(payload.description, payload.index, payload.total)
+			end
+		end)
+		print("[ObjectiveController] Hooked ObjectiveUpdate remote event listener.")
+	else
+		warn("[ObjectiveController] Failed to hook: ObjectiveUpdate RemoteEvent not found!")
+	end
 end
 
 function ObjectiveController:Init()
+	print("[ObjectiveController] Initializing...")
 	buildUI()
 	connectRemotes()
+	isInitialized = true
 end
 
 function ObjectiveController:Start()
@@ -213,6 +227,7 @@ function ObjectiveController:Start()
 		warn(string.format("[ObjectiveController] WARNING: Missing components at startup: %s", table.concat(missing, ", ")))
 	end
 
+	isStarted = true
 	print("[ObjectiveController] Ready, listening for ObjectiveUpdate")
 
 	local UserInputService = game:GetService("UserInputService")
@@ -280,6 +295,21 @@ end
 --]]
 function ObjectiveController:IsVisible(): boolean
 	return isVisible
+end
+
+--[[
+	Returns status diagnostics for /testclient ping validation.
+--]]
+function ObjectiveController:GetStatus(): { [string]: any }
+	return {
+		initialized = isInitialized,
+		started = isStarted,
+		listening = (objectiveUpdateEvent ~= nil),
+		guiExists = (screenGui ~= nil and screenGui.Parent ~= nil),
+		guiEnabled = (screenGui ~= nil and screenGui.Enabled == true),
+		hudExists = (hudFrame ~= nil and hudFrame.Parent ~= nil),
+		isVisible = isVisible,
+	}
 end
 
 return ObjectiveController

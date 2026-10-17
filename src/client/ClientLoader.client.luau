@@ -32,9 +32,15 @@ local function boot()
 	end
 	print("[ClientLoader] ui found.")
 
+	local Players = game:GetService("Players")
+	local RunService = game:GetService("RunService")
+	local player = Players.LocalPlayer
+
 	local MenuController = require(controllers:WaitForChild("MenuController"))
 	local ChapterSelectController = require(controllers:WaitForChild("ChapterSelectController"))
-	print("[ClientLoader] All modules required successfully.")
+	local ObjectiveController = require(controllers:WaitForChild("ObjectiveController"))
+	local DialogueController = require(controllers:WaitForChild("DialogueController"))
+	print("[ClientLoader] All controller modules required successfully.")
 
 	-- Init pass
 	local function safeInit(name: string, ctrl: any)
@@ -58,9 +64,55 @@ local function boot()
 
 	safeInit("MenuController", MenuController)
 	safeInit("ChapterSelectController", ChapterSelectController)
+	safeInit("ObjectiveController", ObjectiveController)
+	safeInit("DialogueController", DialogueController)
 
 	safeStart("MenuController", MenuController)
 	safeStart("ChapterSelectController", ChapterSelectController)
+	safeStart("ObjectiveController", ObjectiveController)
+	safeStart("DialogueController", DialogueController)
+
+	-- Studio diagnostic listener: responds to /testclient ClientPing from server
+	if RunService:IsStudio() then
+		task.spawn(function()
+			local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 15)
+			if not remotesFolder then return end
+
+			local pingEvent = remotesFolder:WaitForChild("ClientPing", 15) :: RemoteEvent?
+			local pongEvent = remotesFolder:WaitForChild("ClientPong", 15) :: RemoteEvent?
+
+			if pingEvent and pongEvent then
+				pingEvent.OnClientEvent:Connect(function()
+					local playerGui = player:FindFirstChild("PlayerGui")
+					local dialogueGui = playerGui and playerGui:FindFirstChild("DialogueGui") :: ScreenGui?
+					local objectiveGui = playerGui and playerGui:FindFirstChild("ObjectiveGui") :: ScreenGui?
+
+					local report = {
+						player = {
+							name = player.Name,
+							userId = player.UserId,
+							hasCharacter = (player.Character ~= nil),
+							hasHumanoid = (player.Character and player.Character:FindFirstChildOfClass("Humanoid") ~= nil) or false,
+						},
+						dialogueController = DialogueController:GetStatus(),
+						objectiveController = ObjectiveController:GetStatus(),
+						gui = {
+							dialogueGuiExists = (dialogueGui ~= nil),
+							dialogueGuiEnabled = (dialogueGui ~= nil and dialogueGui.Enabled == true),
+							dialogueBoxExists = (dialogueGui and dialogueGui:FindFirstChild("DialogueBox") ~= nil) or false,
+							objectiveGuiExists = (objectiveGui ~= nil),
+							objectiveGuiEnabled = (objectiveGui ~= nil and objectiveGui.Enabled == true),
+							objectiveHUDExists = (objectiveGui and objectiveGui:FindFirstChild("ObjectiveHUD") ~= nil) or false,
+						},
+					}
+
+					pongEvent:FireServer(report)
+					print("[ClientLoader] Replied to /testclient ping with status report.")
+				end)
+				print("[ClientLoader] Studio ClientPing listener hooked.")
+			end
+		end)
+	end
 
 	print("[ClientLoader] *** BOOT COMPLETE ***")
 end
