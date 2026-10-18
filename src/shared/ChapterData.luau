@@ -30,6 +30,7 @@ local ChapterData: { ChapterInfo } = {
 		unlockedByDefault = false,
 		estimatedDurationMinutes = 15,
 		nextChapterId = 3,
+		mapName = "Chapter_2",
 	},
 	{
 		id = 3,

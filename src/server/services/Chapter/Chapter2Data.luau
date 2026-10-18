@@ -17,6 +17,7 @@ type ChapterConfig = Types.ChapterConfig
 
 local Chapter2Data: ChapterConfig = {
 	chapterId = 2,
+	mapName = "Chapter_2",
 	defaultSpawnPartName = "SpawnLocation",
 
 	checkpoints = {

@@ -17,6 +17,7 @@ export type ChapterInfo = {
 	unlockedByDefault: boolean,
 	estimatedDurationMinutes: number,
 	nextChapterId: number?, -- Required by Phase 5: decides what unlocks next (never assume id + 1)
+	mapName: string?, -- Optional: name of pre-built map in ServerStorage.ChapterMaps (defaults to "Chapter_" .. id)
 }
 
 -- Player persistent save data structure (Phase 4 - UNTOUCHED)
@@ -77,6 +78,7 @@ export type CheckpointDefinition = {
 -- Chapter configuration container
 export type ChapterConfig = {
 	chapterId: number,
+	mapName: string?, -- Optional: name of pre-built map in ServerStorage.ChapterMaps (defaults to "Chapter_" .. chapterId)
 	objectives: { ObjectiveDefinition },
 	dialogues: { [string]: DialogueDefinition },
 	checkpoints: { [string]: CheckpointDefinition },

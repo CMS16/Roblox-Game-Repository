@@ -123,6 +123,72 @@ local function handleFinishChapterCommand(player: Player)
 end
 
 --[[
+	Handles the `/validatemap [n]` command logic.
+	Validates the pre-built map for chapter n (or current chapter if omitted) WITHOUT launching,
+	and prints PASS or each error/warning.
+--]]
+local function handleValidateMapCommand(player: Player, argStr: string?)
+	local trimmed = if argStr then string.match(argStr, "^%s*(.-)%s*$") else nil
+	local chapterNum: number? = nil
+
+	if trimmed and #trimmed > 0 then
+		local parsed = tonumber(trimmed)
+		if not parsed or parsed < 1 or (parsed % 1 ~= 0) then
+			warn(string.format("[DebugCommands] /validatemap failed for %s: '%s' is not a valid chapter number. Must be a positive integer.",
+				player.Name, tostring(trimmed)))
+			return
+		end
+		local chapterInfo = ChapterData.GetChapterById(parsed)
+		if not chapterInfo then
+			local total = #ChapterData.GetAllChapters()
+			warn(string.format("[DebugCommands] /validatemap failed for %s: Chapter %d does not exist in ChapterData (valid chapters: 1-%d).",
+				player.Name, parsed, total))
+			return
+		end
+		chapterNum = parsed
+	else
+		-- When omitted, use current chapter if player is in a session, else default to Chapter 2
+		local okCS, ChapterService = pcall(function()
+			return require(script.Parent:WaitForChild("ChapterService"))
+		end)
+		local activeChapter = if okCS and ChapterService then ChapterService:GetCurrentChapter(player) else nil
+		chapterNum = activeChapter or 2
+	end
+
+	local ChapterRegistry = require(script.Parent:WaitForChild("Chapter"):WaitForChild("ChapterRegistry"))
+	local MapManager = require(script.Parent:WaitForChild("Chapter"):WaitForChild("MapManager"))
+
+	local chapterConfig = ChapterRegistry.GetConfig(chapterNum)
+	local prebuiltMap, mapName = MapManager.GetPrebuiltMap(chapterNum, chapterConfig)
+
+	print(string.format("[MapManager] /validatemap running for Chapter %d ('%s')...", chapterNum, mapName))
+
+	if not prebuiltMap then
+		warn(string.format("[MapManager] /validatemap: FAIL — No pre-built map found in ServerStorage.ChapterMaps for Chapter %d ('%s').",
+			chapterNum, mapName))
+		return
+	end
+
+	local errors, warnings = MapManager.ValidateMap(prebuiltMap, chapterConfig)
+	print(string.format("[MapManager] Validation report for '%s' (Chapter %d):", mapName, chapterNum))
+
+	if #errors == 0 then
+		print(string.format("  PASS: 0 errors, %d warning(s).", #warnings))
+	else
+		warn(string.format("  FAIL: %d error(s), %d warning(s):", #errors, #warnings))
+		for _, err in ipairs(errors) do
+			warn(string.format("    [ERROR] %s", err))
+		end
+	end
+
+	if #warnings > 0 then
+		for _, w in ipairs(warnings) do
+			warn(string.format("    [WARNING] %s", w))
+		end
+	end
+end
+
+--[[
 	Initializes the Studio debug commands using TextChatService.TextChatCommand.
 	Outside Studio, this function exits immediately and registers nothing.
 --]]
@@ -210,7 +276,27 @@ function DebugCommands.Init(saveService: any)
 		handleFinishChapterCommand(player)
 	end)
 
-	-- 4. Fallback listener via player.Chatted (ensures commands work in Studio even if LegacyChat is active)
+	-- 4. Create TextChatCommand for /validatemap
+	local validateMapCommand = commandsFolder:FindFirstChild("ValidateMapCommand") :: TextChatCommand?
+	if not validateMapCommand then
+		validateMapCommand = Instance.new("TextChatCommand")
+		validateMapCommand.Name = "ValidateMapCommand"
+		validateMapCommand.PrimaryAlias = "/validatemap"
+		validateMapCommand.Parent = commandsFolder
+	end
+
+	validateMapCommand.Triggered:Connect(function(textSource: TextSource, rawText: string)
+		if not textSource then return end
+		local player = Players:GetPlayerByUserId(textSource.UserId)
+		if not player then return end
+		if not debounceCommand(player.UserId, "validatemap") then return end
+
+		local cleanText = string.gsub(rawText, "%s+", " ")
+		local _, argStr = string.match(cleanText, "^(%S+)%s*(.*)$")
+		handleValidateMapCommand(player, argStr)
+	end)
+
+	-- 5. Fallback listener via player.Chatted (ensures commands work in Studio even if LegacyChat is active)
 	local function hookPlayerChatted(player: Player)
 		player.Chatted:Connect(function(message: string)
 			local clean = string.gsub(message, "^%s*(.-)%s*$", "%1")
@@ -226,6 +312,10 @@ function DebugCommands.Init(saveService: any)
 			elseif lowerClean == "/finishchapter" or lowerClean == "/completechapter" then
 				if not debounceCommand(player.UserId, "finishchapter") then return end
 				handleFinishChapterCommand(player)
+			elseif string.sub(lowerClean, 1, 13) == "/validatemap " or lowerClean == "/validatemap" then
+				if not debounceCommand(player.UserId, "validatemap") then return end
+				local argStr = string.sub(clean, 14)
+				handleValidateMapCommand(player, argStr)
 			end
 		end)
 	end
@@ -235,7 +325,7 @@ function DebugCommands.Init(saveService: any)
 	end
 	Players.PlayerAdded:Connect(hookPlayerChatted)
 
-	print("[DebugCommands] Studio debug commands registered successfully (/unlock, /resetsave, /finishchapter).")
+	print("[DebugCommands] Studio debug commands registered successfully (/unlock, /resetsave, /finishchapter, /validatemap).")
 end
 
 return DebugCommands

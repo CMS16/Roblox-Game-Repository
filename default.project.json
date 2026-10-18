@@ -15,6 +15,14 @@
       "$path": "src/server"
     },
 
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "ChapterMaps": {
+        "$className": "Folder",
+        "$path": "src/server/ChapterMaps"
+      }
+    },
+
     "StarterPlayer": {
       "$className": "StarterPlayer",
       "StarterPlayerScripts": {
