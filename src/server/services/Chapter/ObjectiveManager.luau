@@ -71,6 +71,15 @@ end
 ObjectiveManager.ensureRemotes = ensureRemotes
 
 --[[
+	Safely sends an ObjectiveUpdate payload to the client, guarding against nil/mock players.
+--]]
+local function fireClientUpdate(player: any, payload: any)
+	if objectiveUpdateEvent and typeof(player) == "Instance" and player:IsA("Player") then
+		objectiveUpdateEvent:FireClient(player, payload)
+	end
+end
+
+--[[
 	Clears all active script connections listening for objective completion.
 --]]
 local function clearConnections()
@@ -85,6 +94,13 @@ end
 --]]
 local function cleanup()
 	clearConnections()
+	if activePlayer then
+		fireClientUpdate(activePlayer, {
+			id = "",
+			completed = true,
+			marker = nil,
+		})
+	end
 	isObjectiveActive = false
 	activeConfig = nil
 	activePlayer = nil
@@ -95,6 +111,69 @@ local function cleanup()
 end
 
 ObjectiveManager.Cleanup = cleanup
+
+--[[
+	Computes guidance marker metadata for an active objective.
+	Returns nil for objectives without spatial markers (e.g. Wait) or if marker is missing.
+--]]
+local function computeMarkerData(obj: ObjectiveDefinition): Types.ObjectiveMarkerData?
+	local kind: Types.ObjectiveMarkerKind
+	local partName: string?
+
+	if obj.isEndTrigger then
+		kind = "End"
+		partName = obj.targetPartName or "Objective_End_Part"
+	elseif obj.objectiveType == "Interact" then
+		kind = "Interact"
+		partName = obj.promptPartName or "Objective_Interact_Part"
+	elseif obj.objectiveType == "GoTo" then
+		kind = "GoTo"
+		partName = obj.targetPartName or "Objective_GoTo_Part"
+	else
+		return nil
+	end
+
+	if not partName then return nil end
+
+	local markerInst = MapManager.GetMarker(partName)
+	if not markerInst then
+		local part = MapManager.GetPart(partName)
+		if part then
+			markerInst = part
+		else
+			return nil
+		end
+	end
+
+	local position: Vector3
+	local size: Vector3
+
+	if markerInst:IsA("Model") then
+		local cf, bbSize = markerInst:GetBoundingBox()
+		position = cf.Position
+		size = bbSize
+	elseif markerInst:IsA("BasePart") then
+		position = markerInst.Position
+		size = markerInst.Size
+	else
+		return nil
+	end
+
+	local defaultLabel = if kind == "GoTo" then "OBJECTIVE"
+		elseif kind == "Interact" then "INTERACT"
+		else "EXTRACTION"
+
+	local label = obj.markerLabel or defaultLabel
+	local style = obj.markerStyle or "beacon"
+
+	return {
+		kind = kind,
+		position = position,
+		size = size,
+		label = label,
+		style = style,
+	}
+end
 
 --[[
 	Forward declaration for recursive objective advancement.
@@ -112,6 +191,16 @@ local function completeCurrentObjective()
 	local obj = activeConfig.objectives[currentObjectiveIndex]
 	print(string.format("[ObjectiveManager] Objective completed: [%d/%d] '%s' (%s) by %s.",
 		currentObjectiveIndex, #activeConfig.objectives, obj.id, obj.objectiveType, activePlayer.Name))
+
+	-- Send marker = nil when objective completes or chapter ends
+	fireClientUpdate(activePlayer, {
+		id = obj.id,
+		description = obj.description,
+		index = currentObjectiveIndex,
+		total = #activeConfig.objectives,
+		completed = true,
+		marker = nil,
+	})
 
 	-- Check if this was an end trigger
 	if obj.isEndTrigger or currentObjectiveIndex >= #activeConfig.objectives then
@@ -149,13 +238,15 @@ startObjective = function(index: number)
 		CheckpointManager.SetCheckpoint(obj.checkpointId)
 	end
 
-	-- 2. Notify client of current objective details
-	objectiveUpdateEvent:FireClient(activePlayer, {
+	-- 2. Notify client of current objective details and guidance marker
+	local markerData = computeMarkerData(obj)
+	fireClientUpdate(activePlayer, {
 		id = obj.id,
 		description = obj.description,
 		index = index,
 		total = #activeConfig.objectives,
 		completed = false,
+		marker = markerData,
 	})
 
 	-- 3. Bind server-side validation according to objective type
@@ -346,12 +437,14 @@ function ObjectiveManager.RestoreCurrentObjective(player: Player)
 		end
 	end
 
-	objectiveUpdateEvent:FireClient(player, {
+	local markerData = computeMarkerData(obj)
+	fireClientUpdate(player, {
 		id = obj.id,
 		description = obj.description,
 		index = currentObjectiveIndex,
 		total = #activeConfig.objectives,
 		completed = false,
+		marker = markerData,
 	})
 end
 

@@ -57,6 +57,17 @@ export type DialogueDefinition = {
 -- Objective system types (Phase 5: GoTo, Interact, Wait)
 export type ObjectiveType = "GoTo" | "Interact" | "Wait"
 
+export type ObjectiveMarkerStyle = "beacon" | "none"
+export type ObjectiveMarkerKind = "GoTo" | "Interact" | "End"
+
+export type ObjectiveMarkerData = {
+	kind: ObjectiveMarkerKind,
+	position: Vector3,
+	size: Vector3,
+	label: string,
+	style: ObjectiveMarkerStyle,
+}
+
 export type ObjectiveDefinition = {
 	id: string,
 	description: string,
@@ -67,6 +78,8 @@ export type ObjectiveDefinition = {
 	checkpointId: string?,      -- Checkpoint registered upon starting/completing this objective
 	dialogueId: string?,        -- Dialogue triggered on interaction/completion
 	isEndTrigger: boolean?,     -- True if this objective completion ends the chapter
+	markerStyle: ObjectiveMarkerStyle?, -- Guidance style: "beacon" (default) or "none"
+	markerLabel: string?,       -- Custom label (defaults: GoTo="OBJECTIVE", Interact="INTERACT", End="EXTRACTION")
 }
 
 -- Checkpoint definition

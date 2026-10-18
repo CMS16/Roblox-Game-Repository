@@ -564,8 +564,10 @@ end
 
 MapManager.UnloadMap = unloadMap
 
--- Expose public validation method
+-- Expose public validation, placeholder generation, and naming methods
 MapManager.ValidateMap = validateMap
+MapManager.CreatePlaceholderMap = createPlaceholderMap
+MapManager.GetMapName = getMapName
 
 --[[
 	Returns a pre-built map instance (if available) and the derived map name.

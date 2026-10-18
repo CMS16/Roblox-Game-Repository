@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Constants = require(Shared:WaitForChild("Constants"))
+local ObjectiveMarker = require(script.Parent:WaitForChild("ObjectiveMarker"))
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -174,6 +175,7 @@ local function buildUI(): ScreenGui
 		end
 
 		print("[ObjectiveController] State change: Player requested RETURN TO MENU from Objective HUD.")
+		ObjectiveMarker.Clear()
 		task.spawn(function()
 			local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
 			if remotesFolder then
@@ -208,7 +210,18 @@ local function connectRemotes()
 	if objectiveUpdateEvent then
 		objectiveUpdateEvent.OnClientEvent:Connect(function(payload: any)
 			if typeof(payload) == "table" then
-				ObjectiveController:DisplayObjective(payload.description, payload.index, payload.total)
+				if payload.completed == true then
+					ObjectiveMarker.Clear()
+				elseif payload.description then
+					ObjectiveController:DisplayObjective(payload.description, payload.index, payload.total)
+					if payload.marker then
+						ObjectiveMarker.Show(payload.id or "Objective", payload.marker)
+					else
+						ObjectiveMarker.Clear()
+					end
+				else
+					ObjectiveMarker.Clear()
+				end
 			end
 		end)
 		print("[ObjectiveController] Hooked ObjectiveUpdate remote event listener.")
@@ -237,6 +250,20 @@ function ObjectiveController:Start()
 	isStarted = true
 	print("[ObjectiveController] Ready, listening for ObjectiveUpdate")
 
+	-- Clear guidance marker on character death (server will restore on respawn)
+	local function hookCharacterDeath(char: Model)
+		local humanoid = char:WaitForChild("Humanoid", 10) :: Humanoid?
+		if humanoid then
+			humanoid.Died:Connect(function()
+				ObjectiveMarker.Clear()
+			end)
+		end
+	end
+	if player.Character then
+		hookCharacterDeath(player.Character)
+	end
+	player.CharacterAdded:Connect(hookCharacterDeath)
+
 	local UserInputService = game:GetService("UserInputService")
 	UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
 		if not gameProcessed and (input.KeyCode == Enum.KeyCode.M) then
@@ -249,6 +276,7 @@ function ObjectiveController:Start()
 
 			if isVisible then
 				print("[ObjectiveController] M key pressed -> returning to menu.")
+				ObjectiveMarker.Clear()
 				task.spawn(function()
 					local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
 					if remotesFolder then
@@ -295,13 +323,22 @@ function ObjectiveController:DisplayObjective(description: string, index: number
 end
 
 --[[
-	Hides the objective HUD.
+	Hides the objective HUD and clears any active 3D objective marker.
 --]]
 function ObjectiveController:Hide()
 	if hudFrame then
 		hudFrame.Visible = false
 	end
 	isVisible = false
+	ObjectiveMarker.Clear()
+end
+
+--[[
+	Clears objective HUD and markers cleanly.
+--]]
+function ObjectiveController:Clear()
+	ObjectiveController:Hide()
+	ObjectiveMarker.Clear()
 end
 
 --[[
