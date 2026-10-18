@@ -106,7 +106,7 @@ function CheckpointManager.TeleportToCheckpoint(player: Player)
 	local rootPart = character:WaitForChild("HumanoidRootPart", 5) :: BasePart?
 	if rootPart then
 		local spawnCFrame = CheckpointManager.GetSpawnCFrame()
-		rootPart.CFrame = spawnCFrame
+		character:PivotTo(spawnCFrame)
 		print(string.format("[CheckpointManager] Teleported %s to checkpoint '%s' at %s",
 			player.Name, tostring(currentCheckpointId), tostring(spawnCFrame.Position)))
 	end

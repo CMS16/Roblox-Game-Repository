@@ -348,6 +348,22 @@ function MenuController:Start()
 		end)
 	end
 
+	-- 7. Persistent CharacterAdded listener to ensure camera returns to Custom on gameplay respawn
+	player.CharacterAdded:Connect(function(newChar)
+		if not isMenuOpen and not isDrifting then
+			task.wait(0.1)
+			camera = workspace.CurrentCamera or camera
+			if camera then
+				camera.CameraType = Enum.CameraType.Custom
+				local hum = newChar:WaitForChild("Humanoid", 5) :: Humanoid?
+				if hum then
+					camera.CameraSubject = hum
+				end
+			end
+			print("[MenuController] Character respawned in gameplay: CameraType restored to Custom.")
+		end
+	end)
+
 	print("[MenuController] Start() complete - menu should be visible.")
 end
 

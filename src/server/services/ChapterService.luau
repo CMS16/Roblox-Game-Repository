@@ -37,6 +37,7 @@ local chapterSessionStates: { [number]: string } = {}
 
 -- Respawn connection tracking: [userId] = RBXScriptConnection
 local characterRespawnConns: { [number]: RBXScriptConnection } = {}
+local characterDeathConns: { [number]: RBXScriptConnection } = {}
 
 -- Remotes
 local playChapterFunction: RemoteFunction
@@ -127,6 +128,43 @@ function ChapterService:Start()
 end
 
 --[[
+	Binds a death listener to the player's active humanoid during chapter gameplay.
+	Cancels dialogue immediately on death and schedules character reload if CharacterAutoLoads is false.
+--]]
+local function bindCharacterDeath(player: Player, char: Model, chapterId: number)
+	local userId = player.UserId
+	if characterDeathConns[userId] then
+		characterDeathConns[userId]:Disconnect()
+		characterDeathConns[userId] = nil
+	end
+
+	local humanoid = char:WaitForChild("Humanoid", 10) :: Humanoid?
+	if not humanoid then return end
+
+	characterDeathConns[userId] = humanoid.Died:Connect(function()
+		if activeChapters[userId] ~= chapterId then return end
+		if chapterSessionStates[userId] == "Playing" then
+			print(string.format("[ChapterService] Character for %s died during Chapter %d. Cancelling dialogue...",
+				player.Name, chapterId))
+			DialogueManager.CancelDialogue(player)
+
+			-- Schedule character respawn since CharacterAutoLoads = false
+			task.delay(2.5, function()
+				if activeChapters[userId] == chapterId and chapterSessionStates[userId] == "Playing" and player.Parent then
+					local currentChar = player.Character
+					local currentHum = currentChar and currentChar:FindFirstChildOfClass("Humanoid")
+					if not currentChar or (currentHum and currentHum.Health <= 0) then
+						pcall(function()
+							player:LoadCharacter()
+						end)
+					end
+				end
+			end)
+		end
+	end)
+end
+
+--[[
 	Starts a chapter session for the designated player.
 	Security & Stability:
 	- Guards against double-starting: if already loading or running, ignores the request.
@@ -200,18 +238,33 @@ function ChapterService:PlayChapter(player: Player, chapterId: number): boolean
 		-- Teleport character to initial chapter spawn / checkpoint
 		task.wait(0.2)
 		CheckpointManager.TeleportToCheckpoint(player)
+		if player.Character then
+			bindCharacterDeath(player, player.Character, chapterId)
+		end
 
 		-- 9. Setup respawn handler: if player dies during chapter, respawn at last checkpoint
 		if characterRespawnConns[userId] then
 			characterRespawnConns[userId]:Disconnect()
 		end
 
-		characterRespawnConns[userId] = player.CharacterAdded:Connect(function(_newChar)
+		characterRespawnConns[userId] = player.CharacterAdded:Connect(function(newChar)
 			task.wait(0.15)
 			if activeChapters[userId] == chapterId then
-				print(string.format("[ChapterService] Respawning %s at last checkpoint with objectives restored.", player.Name))
-				CheckpointManager.TeleportToCheckpoint(player)
-				ObjectiveManager.RestoreCurrentObjective(player)
+				if chapterSessionStates[userId] == "Playing" then
+					print(string.format("[ChapterService] Respawning %s at last checkpoint with objectives restored.", player.Name))
+					DialogueManager.CancelDialogue(player)
+					CheckpointManager.TeleportToCheckpoint(player)
+					ObjectiveManager.RestoreCurrentObjective(player)
+					bindCharacterDeath(player, newChar, chapterId)
+				elseif chapterSessionStates[userId] == "Completed" then
+					print(string.format("[ChapterService] Character spawned while chapter is Completed for %s; keeping frozen.", player.Name))
+					local hum = newChar:FindFirstChildOfClass("Humanoid")
+					if hum then
+						hum.WalkSpeed = 0
+						hum.JumpPower = 0
+						hum.JumpHeight = 0
+					end
+				end
 			end
 		end)
 
@@ -377,6 +430,11 @@ function ChapterService:UnloadChapter(player: Player)
 	if characterRespawnConns[userId] then
 		characterRespawnConns[userId]:Disconnect()
 		characterRespawnConns[userId] = nil
+	end
+
+	if characterDeathConns[userId] then
+		characterDeathConns[userId]:Disconnect()
+		characterDeathConns[userId] = nil
 	end
 
 	ObjectiveManager.Cleanup()

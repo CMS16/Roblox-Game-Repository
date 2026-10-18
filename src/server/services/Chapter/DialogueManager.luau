@@ -278,6 +278,23 @@ function DialogueManager.PlayDialogue(player: Player, dialogueId: string, onFini
 end
 
 --[[
+	Cancels any active dialogue session for the player (e.g. upon character death or reset).
+	Clears the server-side session and confirms closure to the client so UI dismisses.
+--]]
+function DialogueManager.CancelDialogue(player: Player)
+	if activeDialogueSession and activeDialogueSession.player == player and not activeDialogueSession.isCompleted then
+		local dialogueId = activeDialogueSession.dialogue.id
+		print(string.format("[DialogueManager] Cancelling active dialogue session '%s' for %s.",
+			dialogueId, player.Name))
+		activeDialogueSession.isCompleted = true
+		activeDialogueSession = nil
+		if dialogueFinishedEvent then
+			dialogueFinishedEvent:FireClient(player, dialogueId)
+		end
+	end
+end
+
+--[[
 	Cleans up the dialogue manager when unloading a chapter.
 --]]
 function DialogueManager.Cleanup()

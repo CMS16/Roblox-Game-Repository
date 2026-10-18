@@ -71,7 +71,6 @@ end
 	Restores player movement upon dialogue dismissal.
 --]]
 local function unfreezePlayer()
-	if not isMovementFrozen then return end
 	isMovementFrozen = false
 	local char = player.Character
 	if char then
@@ -81,6 +80,8 @@ local function unfreezePlayer()
 			humanoid.JumpPower = if originalJumpPower > 0 then originalJumpPower else 50
 		end
 	end
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	UserInputService.MouseIconEnabled = true
 end
 
 --[[
@@ -294,6 +295,30 @@ function DialogueController:Start()
 
 	isStarted = true
 	print("[DialogueController] Ready, listening for StartDialogue")
+
+	-- Cleanly dismiss active dialogue if character dies or respawns
+	local function bindCharacterDeath(char: Model)
+		local hum = char:WaitForChild("Humanoid", 5) :: Humanoid?
+		if hum then
+			hum.Died:Connect(function()
+				if isDialogueActive then
+					print("[DialogueController] Character died during active dialogue; closing UI cleanly.")
+					self:FinishDialogue(false)
+				end
+			end)
+		end
+	end
+
+	if player.Character then
+		bindCharacterDeath(player.Character)
+	end
+	player.CharacterAdded:Connect(function(newChar)
+		if isDialogueActive then
+			print("[DialogueController] Character respawned while dialogue was flagged active; closing UI cleanly.")
+			self:FinishDialogue(false)
+		end
+		bindCharacterDeath(newChar)
+	end)
 end
 
 --[[

@@ -10,6 +10,7 @@
 	                  a) Remotes existence (Dialogue, Objective, Chapter, Client ping/pong)
 	                  b) Chapter 2 data structure and nextChapterId resolution
 	                  c) DialogueManager state machine headless validation
+	                  d) ObjectiveManager & respawn state machine headless validation
 	                  e) Client controllers, listeners, and PlayerGui live ping validation
 	                  Prints PASS or FAIL for each test directly to Output.
 
@@ -37,6 +38,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ChapterData = require(Shared:WaitForChild("ChapterData"))
 local ChapterRegistry = require(script.Parent:WaitForChild("ChapterRegistry"))
 local DialogueManager = require(script.Parent:WaitForChild("DialogueManager"))
+local ObjectiveManager = require(script.Parent:WaitForChild("ObjectiveManager"))
 
 local ChapterTests = {}
 local isInitialized = false
@@ -296,6 +298,16 @@ function ChapterTests.RunChapterTests(callingPlayer: Player?)
 		warn("[FAIL] Test C (Dialogue State Machine): " .. diaMsg)
 	end
 
+	-- Test D: Objective & Respawn State Machine
+	local objConfig = ChapterRegistry.GetConfig(2)
+	local objOk, objMsg = ObjectiveManager.RunHeadlessTest(objConfig)
+	if objOk then
+		print("[PASS] Test D (Objectives & Respawn): " .. objMsg)
+	else
+		allPassed = false
+		warn("[FAIL] Test D (Objectives & Respawn): " .. objMsg)
+	end
+
 	-- Test E: Client Controllers & UI Live Check
 	local clientPlayer = callingPlayer or Players:GetPlayers()[1]
 	local clientOk, clientMsg = testClientControllers(clientPlayer)
@@ -308,7 +320,7 @@ function ChapterTests.RunChapterTests(callingPlayer: Player?)
 
 	print("========================================================")
 	if allPassed then
-		print("[ChapterTests] ALL 4 TESTS PASSED SUCCESSFULLY!")
+		print("[ChapterTests] ALL 5 TESTS PASSED SUCCESSFULLY!")
 	else
 		warn("[ChapterTests] SOME TESTS FAILED. See output above for details.")
 	end

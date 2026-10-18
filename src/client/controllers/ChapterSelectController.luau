@@ -140,14 +140,20 @@ local function buildLifecycleScreens()
 	local endCard = Instance.new("Frame")
 	endCard.Name = "EndCard"
 	endCard.AnchorPoint = Vector2.new(0.5, 0.5)
-	endCard.Position = UDim2.fromScale(0.5, 0.5)
-	endCard.Size = UDim2.new(0, 520, 0, 310)
+	endCard.Position = UDim2.new(0.5, 0, 0.5, 0)
+	endCard.Size = UDim2.new(0.5, 0, 0, 0)
+	endCard.AutomaticSize = Enum.AutomaticSize.Y
 	endCard.BackgroundColor3 = Constants.THEME.COLOR_PANEL_BG
 	endCard.BackgroundTransparency = 1
 	endCard.BorderSizePixel = 0
 	endCard.ZIndex = 66
 	endCard.Parent = endScreen
 	endCardFrame = endCard
+
+	local sizeConstraint = Instance.new("UISizeConstraint")
+	sizeConstraint.MinSize = Vector2.new(300, 0)
+	sizeConstraint.MaxSize = Vector2.new(560, math.huge)
+	sizeConstraint.Parent = endCard
 
 	local cardCorner = Instance.new("UICorner")
 	cardCorner.CornerRadius = UDim.new(0, 6)
@@ -161,110 +167,143 @@ local function buildLifecycleScreens()
 	cardStroke.Parent = endCard
 	endCardStroke = cardStroke
 
-	-- Left Amber Accent Indicator Bar (matches Objective HUD style)
-	local accentBar = Instance.new("Frame")
-	accentBar.Name = "AccentBar"
-	accentBar.Size = UDim2.new(0, 4, 1, 0)
-	accentBar.Position = UDim2.new(0, 0, 0, 0)
-	accentBar.BackgroundColor3 = Constants.THEME.COLOR_ACCENT
-	accentBar.BackgroundTransparency = 1
-	accentBar.BorderSizePixel = 0
-	accentBar.ZIndex = 67
-	accentBar.Parent = endCard
-	endCardAccentBar = accentBar
-
-	local barCorner = Instance.new("UICorner")
-	barCorner.CornerRadius = UDim.new(0, 4)
-	barCorner.Parent = accentBar
-
-	-- Card Inner Content Padding
+	-- Card Inner Content Padding (about 28px all sides)
 	local cardPadding = Instance.new("UIPadding")
 	cardPadding.PaddingTop = UDim.new(0, 28)
-	cardPadding.PaddingBottom = UDim.new(0, 24)
-	cardPadding.PaddingLeft = UDim.new(0, 36)
-	cardPadding.PaddingRight = UDim.new(0, 36)
+	cardPadding.PaddingBottom = UDim.new(0, 28)
+	cardPadding.PaddingLeft = UDim.new(0, 28)
+	cardPadding.PaddingRight = UDim.new(0, 28)
 	cardPadding.Parent = endCard
 
 	local cardLayout = Instance.new("UIListLayout")
 	cardLayout.SortOrder = Enum.SortOrder.LayoutOrder
 	cardLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	cardLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	cardLayout.Padding = UDim.new(0, 12)
+	cardLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+	cardLayout.Padding = UDim.new(0, 14)
 	cardLayout.Parent = endCard
 
-	-- 1. Small label: "CHAPTER COMPLETE"
+	-- 1. Thin amber accent line (a 3px high strip, 60% width, centred, inside the panel)
+	local accentStrip = Instance.new("Frame")
+	accentStrip.Name = "AccentStrip"
+	accentStrip.LayoutOrder = 1
+	accentStrip.Size = UDim2.new(0.6, 0, 0, 3)
+	accentStrip.BackgroundColor3 = Constants.THEME.COLOR_ACCENT
+	accentStrip.BackgroundTransparency = 1
+	accentStrip.BorderSizePixel = 0
+	accentStrip.ZIndex = 67
+	accentStrip.Parent = endCard
+	endCardAccentBar = accentStrip
+
+	local stripCorner = Instance.new("UICorner")
+	stripCorner.CornerRadius = UDim.new(0, 2)
+	stripCorner.Parent = accentStrip
+
+	-- 2. "CHAPTER COMPLETE" preheader
 	local endPre = Instance.new("TextLabel")
 	endPre.Name = "EndPreheader"
-	endPre.LayoutOrder = 1
-	endPre.Size = UDim2.new(1, 0, 0, 18)
+	endPre.LayoutOrder = 2
+	endPre.Size = UDim2.new(1, 0, 0, 0)
+	endPre.AutomaticSize = Enum.AutomaticSize.Y
 	endPre.BackgroundTransparency = 1
 	endPre.Font = Constants.THEME.FONT_PREHEADER
 	endPre.TextSize = 13
 	endPre.TextColor3 = Constants.THEME.COLOR_ACCENT
 	endPre.Text = "CHAPTER COMPLETE"
+	endPre.TextWrapped = true
+	endPre.TextXAlignment = Enum.TextXAlignment.Center
 	endPre.TextTransparency = 1
 	endPre.ZIndex = 67
 	endPre.Parent = endCard
 	endPreheaderLabel = endPre
 
-	-- 2. Chapter title from ChapterData
+	local preConstraint = Instance.new("UITextSizeConstraint")
+	preConstraint.MinTextSize = 10
+	preConstraint.MaxTextSize = 14
+	preConstraint.Parent = endPre
+
+	-- 3. Chapter title from ChapterData
 	local endTitle = Instance.new("TextLabel")
 	endTitle.Name = "EndTitle"
-	endTitle.LayoutOrder = 2
-	endTitle.Size = UDim2.new(1, 0, 0, 38)
+	endTitle.LayoutOrder = 3
+	endTitle.Size = UDim2.new(1, 0, 0, 0)
+	endTitle.AutomaticSize = Enum.AutomaticSize.Y
 	endTitle.BackgroundTransparency = 1
 	endTitle.Font = Constants.THEME.FONT_TITLE
-	endTitle.TextSize = 30
+	endTitle.TextSize = 28
 	endTitle.TextColor3 = Constants.THEME.COLOR_TEXT_PRIMARY
 	endTitle.Text = "CHAPTER COMPLETE"
+	endTitle.TextWrapped = true
+	endTitle.TextXAlignment = Enum.TextXAlignment.Center
 	endTitle.TextTransparency = 1
 	endTitle.ZIndex = 67
 	endTitle.Parent = endCard
 	endTitleLabel = endTitle
 
-	-- 3. Placeholder line: "[PLACEHOLDER: chapter summary]"
+	local titleConstraint = Instance.new("UITextSizeConstraint")
+	titleConstraint.MinTextSize = 18
+	titleConstraint.MaxTextSize = 32
+	titleConstraint.Parent = endTitle
+
+	-- 4. Placeholder line: "[PLACEHOLDER: chapter summary]"
 	local endSummary = Instance.new("TextLabel")
 	endSummary.Name = "EndSummary"
-	endSummary.LayoutOrder = 3
-	endSummary.Size = UDim2.new(1, 0, 0, 24)
+	endSummary.LayoutOrder = 4
+	endSummary.Size = UDim2.new(1, 0, 0, 0)
+	endSummary.AutomaticSize = Enum.AutomaticSize.Y
 	endSummary.BackgroundTransparency = 1
 	endSummary.Font = Constants.THEME.FONT_BODY
 	endSummary.TextSize = 14
 	endSummary.TextColor3 = Constants.THEME.COLOR_TEXT_SECONDARY
 	endSummary.Text = "[PLACEHOLDER: chapter summary]"
+	endSummary.TextWrapped = true
+	endSummary.TextXAlignment = Enum.TextXAlignment.Center
 	endSummary.TextTransparency = 1
 	endSummary.ZIndex = 67
 	endSummary.Parent = endCard
 	endSummaryLabel = endSummary
 
-	-- 4. Next chapter line: "NEXT: <next chapter title> UNLOCKED"
+	local summaryConstraint = Instance.new("UITextSizeConstraint")
+	summaryConstraint.MinTextSize = 11
+	summaryConstraint.MaxTextSize = 16
+	summaryConstraint.Parent = endSummary
+
+	-- 5. Next chapter line: "NEXT: <next chapter title> UNLOCKED"
 	local endNext = Instance.new("TextLabel")
 	endNext.Name = "EndNextChapter"
-	endNext.LayoutOrder = 4
-	endNext.Size = UDim2.new(1, 0, 0, 22)
+	endNext.LayoutOrder = 5
+	endNext.Size = UDim2.new(1, 0, 0, 0)
+	endNext.AutomaticSize = Enum.AutomaticSize.Y
 	endNext.BackgroundTransparency = 1
 	endNext.Font = Constants.THEME.FONT_BODY
 	endNext.TextSize = 13
 	endNext.TextColor3 = Constants.THEME.COLOR_ACCENT
 	endNext.Text = ""
+	endNext.TextWrapped = true
+	endNext.TextXAlignment = Enum.TextXAlignment.Center
 	endNext.TextTransparency = 1
 	endNext.ZIndex = 67
 	endNext.Parent = endCard
 	endNextChapterLabel = endNext
 
-	-- Spacer before Continue button
+	local nextConstraint = Instance.new("UITextSizeConstraint")
+	nextConstraint.MinTextSize = 11
+	nextConstraint.MaxTextSize = 15
+	nextConstraint.Parent = endNext
+
+	-- 6. Spacer before Continue button (16px)
 	local spacer = Instance.new("Frame")
 	spacer.Name = "Spacer"
-	spacer.LayoutOrder = 5
-	spacer.Size = UDim2.new(1, 0, 0, 6)
+	spacer.LayoutOrder = 6
+	spacer.Size = UDim2.new(1, 0, 0, 16)
 	spacer.BackgroundTransparency = 1
+	spacer.ZIndex = 67
 	spacer.Parent = endCard
 
-	-- 5. [ CONTINUE ] Button
+	-- 7. [ CONTINUE ] Button (fixed height 44px, width 220px, inside the panel)
 	local continueBtn = Instance.new("TextButton")
 	continueBtn.Name = "ContinueButton"
-	continueBtn.LayoutOrder = 6
-	continueBtn.Size = UDim2.new(0, 220, 0, 48)
+	continueBtn.LayoutOrder = 7
+	continueBtn.Size = UDim2.new(0, 220, 0, 44)
 	continueBtn.BackgroundColor3 = Constants.THEME.COLOR_BUTTON_START_BG
 	continueBtn.BackgroundTransparency = 1
 	continueBtn.BorderSizePixel = 0

@@ -43,6 +43,8 @@ local currentObjectiveIndex: number = 1
 local activeConnections: { RBXScriptConnection } = {}
 local onCompleteCallback: (() -> ())? = nil
 local isObjectiveActive = false
+local activePrompt: ProximityPrompt? = nil
+local hasPromptTriggered = false
 
 -- Remotes used by Objectives
 local objectiveUpdateEvent: RemoteEvent
@@ -88,6 +90,8 @@ local function cleanup()
 	activePlayer = nil
 	onCompleteCallback = nil
 	currentObjectiveIndex = 1
+	activePrompt = nil
+	hasPromptTriggered = false
 end
 
 ObjectiveManager.Cleanup = cleanup
@@ -218,10 +222,10 @@ startObjective = function(index: number)
 		prompt.ActionText = "Interact"
 		prompt.ObjectText = "Terminal"
 		prompt.Enabled = true
+		activePrompt = prompt
+		hasPromptTriggered = false
 		print(string.format("[ObjectiveManager] ProximityPrompt enabled on '%s' for objective [%d/%d] ('%s').",
 			partName, index, #activeConfig.objectives, obj.id))
-
-		local hasTriggered = false
 
 		local conn = prompt.Triggered:Connect(function(triggeringPlayer)
 			print(string.format("[ObjectiveManager] ProximityPrompt triggered on '%s' by %s.",
@@ -235,7 +239,7 @@ startObjective = function(index: number)
 			end
 
 			-- Validation 2: Debounce against triggering twice
-			if hasTriggered then
+			if hasPromptTriggered then
 				print(string.format("[ObjectiveManager] Ignoring duplicate prompt trigger from %s.", triggeringPlayer.Name))
 				return
 			end
@@ -258,7 +262,7 @@ startObjective = function(index: number)
 			end
 
 			-- Lock debounce and disable prompt immediately
-			hasTriggered = true
+			hasPromptTriggered = true
 			prompt.Enabled = false
 			print(string.format("[ObjectiveManager] Server validated prompt trigger on '%s' for %s (dist=%.1f). Prompt disabled.",
 				partName, activePlayer.Name, dist))
@@ -272,7 +276,7 @@ startObjective = function(index: number)
 				end, function()
 					-- Fallback if client fails to open dialogue
 					if isObjectiveActive and prompt and prompt.Parent then
-						hasTriggered = false
+						hasPromptTriggered = false
 						prompt.Enabled = true
 						warn(string.format("[ObjectiveManager] Re-enabled prompt on '%s' after dialogue confirmation timeout fallback.", partName))
 					end
@@ -322,6 +326,26 @@ function ObjectiveManager.RestoreCurrentObjective(player: Player)
 	print(string.format("[ObjectiveManager] Restoring objective [%d/%d] ('%s') for %s on respawn.",
 		currentObjectiveIndex, #activeConfig.objectives, obj.id, player.Name))
 
+	-- If active objective is Interact, reset debounce and re-enable prompt
+	if obj.objectiveType == "Interact" then
+		hasPromptTriggered = false
+		local prompt = activePrompt
+		if not prompt or not prompt.Parent then
+			local partName = obj.promptPartName or "Objective_Interact_Part"
+			local interactPart = MapManager.GetPart(partName)
+			if interactPart then
+				prompt = interactPart:FindFirstChildWhichIsA("ProximityPrompt", true)
+				activePrompt = prompt
+			end
+		end
+
+		if prompt and prompt.Parent then
+			prompt.Enabled = true
+			print(string.format("[ObjectiveManager] Re-enabled ProximityPrompt on '%s' for respawned player %s.",
+				prompt.Parent.Name, player.Name))
+		end
+	end
+
 	objectiveUpdateEvent:FireClient(player, {
 		id = obj.id,
 		description = obj.description,
@@ -370,6 +394,18 @@ function ObjectiveManager.RunHeadlessTest(config: ChapterConfig): (boolean, stri
 	end
 	table.insert(sequenceLog, config.objectives[2].id)
 
+	-- Verify RestoreCurrentObjective during Objective 2 resets debounce and preserves index
+	hasPromptTriggered = true
+	ObjectiveManager.RestoreCurrentObjective(fakePlayer)
+	if hasPromptTriggered ~= false then
+		cleanup()
+		return false, "RestoreCurrentObjective failed to reset hasPromptTriggered debounce"
+	end
+	if currentObjectiveIndex ~= 2 then
+		cleanup()
+		return false, string.format("RestoreCurrentObjective corrupted index: expected 2, got %d", currentObjectiveIndex)
+	end
+
 	-- 2. Simulate Interact + Dialogue complete
 	completeCurrentObjective()
 	if currentObjectiveIndex ~= 3 then
@@ -386,7 +422,7 @@ function ObjectiveManager.RunHeadlessTest(config: ChapterConfig): (boolean, stri
 		return false, string.format("Expected completion callback to fire exactly once, fired %d times", completionFiredCount)
 	end
 
-	return true, "Objective sequence GoTo -> Interact -> EndTrigger validated; completion fired once"
+	return true, "Objective sequence GoTo -> Interact -> EndTrigger validated; respawn restore verified; completion fired once"
 end
 
 return ObjectiveManager
