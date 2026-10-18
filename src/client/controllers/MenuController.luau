@@ -909,15 +909,57 @@ end
 	=============================================================================
 --]]
 
+-- Default circular fallback waypoints matching Workspace.MenuCameraPath (Point1 .. Point5)
+local CIRCULAR_FALLBACK_WAYPOINTS: { Vector3 } = {
+	Vector3.new(0, 20, 55),
+	Vector3.new(48, 20, 20),
+	Vector3.new(30, 20, -45),
+	Vector3.new(-30, 20, -45),
+	Vector3.new(-48, 20, 20),
+}
+
+--[[
+	Extracts sorted waypoint Vector3 positions from a MenuCameraPath folder.
+	Returns an empty table if fewer than 2 valid BasePart waypoints are present.
+--]]
+local function getWaypointsFromFolder(folder: Folder): { Vector3 }
+	local parts: { BasePart } = {}
+	for _, child in ipairs(folder:GetChildren()) do
+		if child:IsA("BasePart") then
+			table.insert(parts, child)
+		end
+	end
+	if #parts < 2 then
+		return {}
+	end
+	table.sort(parts, function(a, b)
+		return (tonumber(string.match(a.Name, "%d+")) or 0) < (tonumber(string.match(b.Name, "%d+")) or 0)
+	end)
+	local positions: { Vector3 } = {}
+	for _, part in ipairs(parts) do
+		table.insert(positions, part.Position)
+	end
+	return positions
+end
+
 function MenuController:StartCameraPan()
 	if isDrifting then return end
 	isDrifting = true
 
-	-- Wait until workspace.CurrentCamera is valid
-	while not workspace.CurrentCamera do
-		task.wait()
+	camera = workspace.CurrentCamera or workspace:FindFirstChildOfClass("Camera")
+	if not camera then
+		-- Defensive fallback in case CurrentCamera is still initializing
+		task.spawn(function()
+			while not workspace.CurrentCamera and isDrifting do
+				task.wait()
+			end
+			if isDrifting then
+				camera = workspace.CurrentCamera
+				MenuController:StartCameraPan()
+			end
+		end)
+		return
 	end
-	camera = workspace.CurrentCamera
 
 	camera.CameraType = Enum.CameraType.Scriptable
 	print("[MenuController] Camera set to Scriptable.")
@@ -942,62 +984,43 @@ function MenuController:StartCameraPan()
 	end
 
 	-- 1. Determine focus target point (never look at the sky)
-	local targetPart = workspace:FindFirstChild("MenuCameraTarget") :: BasePart?
-	local targetPos = targetPart and targetPart.Position or Vector3.new(0, 6, 0)
+	local function getTargetPosition(): Vector3
+		local targetPart = workspace:FindFirstChild("MenuCameraTarget") :: BasePart?
+		return if targetPart then targetPart.Position else Vector3.new(0, 6, 0)
+	end
+
+	local targetPos = getTargetPosition()
 	print(string.format("[MenuController] Camera target position: (%.1f, %.1f, %.1f)", targetPos.X, targetPos.Y, targetPos.Z))
 
 	local function getLookAtCFrame(pointPos: Vector3): CFrame
-		return CFrame.lookAt(pointPos, targetPos)
+		return CFrame.lookAt(pointPos, getTargetPosition())
 	end
 
-	-- 2. Find and sort waypoints in MenuCameraPath
-	-- Yield up to 5s for the waypoint folder to replicate on first boot
-	local pathFolder = (workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME) or workspace:WaitForChild(Constants.CAMERA.PATH_FOLDER_NAME, 5)) :: Folder?
-	if not pathFolder then
-		warn(string.format("[MenuController] Workspace.%s missing – using calculated fallback CFrame.", Constants.CAMERA.PATH_FOLDER_NAME))
-		camera.CFrame = getLookAtCFrame(Vector3.new(0, 20, 55))
-		return
+	-- 2. Check if real MenuCameraPath folder is already present in Workspace
+	local pathFolder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME) :: Folder?
+	local realPoints: { Vector3 } = if pathFolder then getWaypointsFromFolder(pathFolder) else {}
+
+	local activeWaypoints: { Vector3 }
+	local isUsingFallback = false
+
+	if #realPoints >= 2 then
+		activeWaypoints = realPoints
+		print(string.format("[MenuController] Camera drift active across %d circular waypoints.", #activeWaypoints))
+	else
+		activeWaypoints = table.clone(CIRCULAR_FALLBACK_WAYPOINTS)
+		isUsingFallback = true
+		print(string.format("[MenuController] Camera drift active across %d circular waypoints (immediate fallback).", #activeWaypoints))
 	end
 
-	-- Wait up to 5s for waypoint child parts to replicate into MenuCameraPath
-	local waypoints: { BasePart } = {}
-	local startWait = os.clock()
-	while (os.clock() - startWait) < 5 do
-		table.clear(waypoints)
-		for _, child in ipairs(pathFolder:GetChildren()) do
-			if child:IsA("BasePart") then
-				table.insert(waypoints, child)
-			end
-		end
-		if #waypoints >= 2 then
-			break
-		end
-		task.wait(0.1)
-	end
-
-	table.sort(waypoints, function(a, b)
-		return (tonumber(string.match(a.Name, "%d+")) or 0) < (tonumber(string.match(b.Name, "%d+")) or 0)
-	end)
-
-	if #waypoints < 2 then
-		warn("[MenuController] Not enough waypoints in MenuCameraPath – using single point.")
-		if #waypoints == 1 then
-			camera.CFrame = getLookAtCFrame(waypoints[1].Position)
-		else
-			camera.CFrame = getLookAtCFrame(Vector3.new(0, 20, 55))
-		end
-		return
-	end
-
-	-- Set initial camera position facing the target
-	camera.CFrame = getLookAtCFrame(waypoints[1].Position)
+	-- Set initial camera position facing the target immediately without yielding
+	camera.CFrame = getLookAtCFrame(activeWaypoints[1])
 	local currentIndex = 1
 
 	local function driftToNext()
 		if not isDrifting then return end
-		currentIndex = (currentIndex % #waypoints) + 1
-		local targetPoint = waypoints[currentIndex]
-		local targetCFrame = getLookAtCFrame(targetPoint.Position)
+		currentIndex = (currentIndex % #activeWaypoints) + 1
+		local targetPointPos = activeWaypoints[currentIndex]
+		local targetCFrame = getLookAtCFrame(targetPointPos)
 
 		local info = TweenInfo.new(
 			Constants.CAMERA.DRIFT_WAYPOINT_TIME,
@@ -1014,7 +1037,26 @@ function MenuController:StartCameraPan()
 	end
 
 	driftToNext()
-	print(string.format("[MenuController] Camera drift active across %d circular waypoints.", #waypoints))
+
+	-- If using fallback, check for real MenuCameraPath in the background for up to 5s without blocking
+	if isUsingFallback then
+		task.spawn(function()
+			local startTime = os.clock()
+			while isDrifting and isUsingFallback and (os.clock() - startTime) < 5 do
+				local folder = workspace:FindFirstChild(Constants.CAMERA.PATH_FOLDER_NAME) :: Folder?
+				if folder then
+					local points = getWaypointsFromFolder(folder)
+					if #points >= 2 then
+						activeWaypoints = points
+						isUsingFallback = false
+						print(string.format("[MenuController] Real MenuCameraPath replicated with %d waypoints; transitioning drift smoothly.", #points))
+						break
+					end
+				end
+				task.wait(0.2)
+			end
+		end)
+	end
 end
 
 function MenuController:StopCameraPan()
