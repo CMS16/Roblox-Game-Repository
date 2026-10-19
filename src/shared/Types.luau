@@ -18,6 +18,7 @@ export type ChapterInfo = {
 	estimatedDurationMinutes: number,
 	nextChapterId: number?, -- Required by Phase 5: decides what unlocks next (never assume id + 1)
 	mapName: string?, -- Optional: name of pre-built map in ServerStorage.ChapterMaps (defaults to "Chapter_" .. id)
+	lightingProfile: string?, -- Optional: Lighting profile name (e.g. "Dusk", "Menu")
 }
 
 -- Player persistent save data structure (Phase 4 - UNTOUCHED)
@@ -92,10 +93,54 @@ export type CheckpointDefinition = {
 export type ChapterConfig = {
 	chapterId: number,
 	mapName: string?, -- Optional: name of pre-built map in ServerStorage.ChapterMaps (defaults to "Chapter_" .. chapterId)
+	lightingProfile: string?, -- Optional: Lighting profile name (e.g. "Dusk", "Menu")
 	objectives: { ObjectiveDefinition },
 	dialogues: { [string]: DialogueDefinition },
 	checkpoints: { [string]: CheckpointDefinition },
 	defaultSpawnPartName: string,
+}
+
+-- Lighting profile property and effect types
+export type LightingAtmosphereProps = {
+	Density: number,
+	Offset: number,
+	Color: Color3,
+	Decay: Color3,
+	Glare: number,
+	Haze: number,
+}
+
+export type LightingColorCorrectionProps = {
+	Saturation: number,
+	Contrast: number,
+	TintColor: Color3,
+}
+
+export type LightingBloomProps = {
+	Intensity: number,
+	Size: number,
+	Threshold: number,
+}
+
+export type LightingSunRaysProps = {
+	Intensity: number,
+	Spread: number,
+}
+
+export type LightingProfile = {
+	ClockTime: number,
+	Brightness: number,
+	ExposureCompensation: number,
+	Ambient: Color3,
+	OutdoorAmbient: Color3,
+	ColorShift_Top: Color3,
+	EnvironmentDiffuseScale: number,
+	EnvironmentSpecularScale: number,
+	GlobalShadows: boolean,
+	Atmosphere: LightingAtmosphereProps?,
+	ColorCorrection: LightingColorCorrectionProps?,
+	Bloom: LightingBloomProps?,
+	SunRays: LightingSunRaysProps?,
 }
 
 -- Service / Controller lifecycle contracts

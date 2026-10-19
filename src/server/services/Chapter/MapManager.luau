@@ -52,6 +52,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Types = require(Shared:WaitForChild("Types"))
 local ChapterData = require(Shared:WaitForChild("ChapterData"))
+local LightingProfiles = require(Shared:WaitForChild("LightingProfiles"))
 local ChapterRegistry = require(script.Parent:WaitForChild("ChapterRegistry"))
 
 type ChapterConfig = Types.ChapterConfig
@@ -553,13 +554,18 @@ local function unloadMap()
 		print("[MapManager] Active chapter map unloaded from Workspace.")
 	end
 
-	-- Restore default workspace Baseplate
+	-- Restore default workspace Baseplate if it was hidden
 	if hiddenBaseplate and hiddenBaseplate.Parent then
 		hiddenBaseplate.Transparency = 0
 		hiddenBaseplate.CanCollide = true
 		hiddenBaseplate = nil
 		print("[MapManager] Default Workspace.Baseplate restored (Transparency=0, CanCollide=true).")
+	else
+		hiddenBaseplate = nil
 	end
+
+	-- Restore default menu lighting profile and cleanup chapter lighting effects
+	LightingProfiles.RestoreMenuProfile()
 end
 
 MapManager.UnloadMap = unloadMap
@@ -647,6 +653,19 @@ function MapManager.LoadMap(chapterId: number, optionalConfig: ChapterConfig?): 
 		defaultBaseplate.Transparency = 1
 		defaultBaseplate.CanCollide = false
 		print("[MapManager] Default Workspace.Baseplate hidden (Transparency=1, CanCollide=false) to prevent coplanar z-fighting with ChapterFloor.")
+	end
+
+	-- Apply chapter lighting profile if configured
+	local lightingProfileName = chapterConfig and chapterConfig.lightingProfile
+	if not lightingProfileName then
+		local chapterMeta = ChapterData.GetChapterById(chapterId)
+		if chapterMeta then
+			lightingProfileName = chapterMeta.lightingProfile
+		end
+	end
+
+	if lightingProfileName then
+		LightingProfiles.ApplyProfile(lightingProfileName)
 	end
 
 	return loadedModel

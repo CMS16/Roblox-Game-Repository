@@ -31,6 +31,7 @@ local ChapterData: { ChapterInfo } = {
 		estimatedDurationMinutes = 15,
 		nextChapterId = 3,
 		mapName = "Chapter_2",
+		lightingProfile = "Dusk",
 	},
 	{
 		id = 3,
