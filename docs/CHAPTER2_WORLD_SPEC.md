@@ -95,3 +95,4 @@ This document defines the canonical geographic layout, dimensions, elevations, c
   - `Water`: River channel up to $Y = -2$.
   - `Rock`: Slopes exceeding $35^\circ$.
   - `Slate`: Steep cliffs exceeding $50^\circ$.
+

@@ -671,3 +671,4 @@ function TerrainGen.Generate()
 end
 
 return TerrainGen
+

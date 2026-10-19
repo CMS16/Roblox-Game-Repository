@@ -180,3 +180,4 @@ function LightingProfiles.RestoreMenuProfile()
 end
 
 return LightingProfiles
+
