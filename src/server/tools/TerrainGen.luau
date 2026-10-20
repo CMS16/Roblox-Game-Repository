@@ -217,10 +217,10 @@ local function getHeight(x: number, z: number): number
 	relief *= flatMask
 
 	-- Scale relief to 0 along corridors so slope limits strictly hold
-	local railDist, _ = distToPolyline(x, z, RAIL_CORRIDOR)
-	local trailDist, _ = distToPolyline(x, z, TRAIL_CORRIDOR)
-	local roadDist, _ = distToPolyline(x, z, ROAD_CORRIDOR)
-	local erDist, _ = distToPolyline(x, z, EAST_ROAD_CORRIDOR)
+	local railDist, railY = distToPolyline(x, z, RAIL_CORRIDOR)
+	local trailDist, trailY = distToPolyline(x, z, TRAIL_CORRIDOR)
+	local roadDist, roadY = distToPolyline(x, z, ROAD_CORRIDOR)
+	local erDist, erY = distToPolyline(x, z, EAST_ROAD_CORRIDOR)
 
 	local corridorMask = math.min(
 		smoothstep(7, 35, railDist),
@@ -236,8 +236,9 @@ local function getHeight(x: number, z: number): number
 	relief *= riverBankFade
 
 	-- Valley floor along river is maintained at >= 1.5 studs so water never overflows into low terrain
-	local baseY = math.max(1.5, 1.5 + relief) * (1 - riverBankFade) + (relief * riverBankFade) + skirtHeight
-	baseY = math.max(baseY, 1.5 * (1 - riverBankFade))
+	local valleyFloor = math.max(1.5, 1.5 + relief) * (1 - riverBankFade) + (relief * riverBankFade)
+	local baseY = valleyFloor * (1 - math.min(1, skirtT)) + skirtHeight
+	baseY = math.max(baseY, 1.5 * (1 - riverBankFade) * (1 - math.min(1, skirtT)))
 
 	-- Knolls (isolated rounded hills in open valley)
 	for _, k in ipairs(TerrainConfig.relief.knolls) do
@@ -332,7 +333,7 @@ local function getHeight(x: number, z: number): number
 	-- Rail Corridor: width 14 (half-width 7), blend margin 11
 	if railDist < 18 then
 		local w = 1 - smoothstep(7, 18, railDist)
-		baseY = lerp(baseY, distToPolyline(x, z, RAIL_CORRIDOR)[2], w)
+		baseY = lerp(baseY, railY, w)
 	end
 
 	-- Road Corridor: width 14 (half-width 7), blend margin 11
@@ -341,31 +342,35 @@ local function getHeight(x: number, z: number): number
 		local isBridgeSpan = math.abs(x - (-250)) <= 10 and z >= -125 and z <= -95
 		if not isBridgeSpan then
 			local w = 1 - smoothstep(7, 18, roadDist)
-			baseY = lerp(baseY, distToPolyline(x, z, ROAD_CORRIDOR)[2], w)
+			baseY = lerp(baseY, roadY, w)
 		end
 	end
 
 	-- East Road Corridor: width 14 (half-width 7), blend margin 11
 	if erDist < 18 then
 		local w = 1 - smoothstep(7, 18, erDist)
-		baseY = lerp(baseY, distToPolyline(x, z, EAST_ROAD_CORRIDOR)[2], w)
+		baseY = lerp(baseY, erY, w)
 	end
 
 	-- Trail Corridor: width 5 (half-width 2.5), blend margin 5.5
 	if trailDist < 8 then
 		local w = 1 - smoothstep(2.5, 8, trailDist)
-		baseY = lerp(baseY, distToPolyline(x, z, TRAIL_CORRIDOR)[2], w)
+		baseY = lerp(baseY, trailY, w)
 	end
 
-	return baseY
+	-- Clamping to canonical bounds guarantees elevation is strictly within [-40, 220]
+	return math.clamp(baseY, TerrainConfig.bounds.minY, TerrainConfig.bounds.maxY)
 end
 
 TerrainGen.GetHeight = getHeight
 
 --[[
 	Determines the surface material based on position, height, and slope.
+	Pure mathematical function of (x, z) with optional precomputed height h.
 --]]
-local function getMaterial(x: number, z: number, h: number): Enum.Material
+local function getMaterial(x: number, z: number, h: number?): Enum.Material
+	local currentH = if h ~= nil then h else getHeight(x, z)
+
 	-- Finite difference slope calculation
 	local dhdx = (getHeight(x + 2, z) - getHeight(x - 2, z)) / 4
 	local dhdz = (getHeight(x, z + 2) - getHeight(x, z - 2)) / 4
@@ -381,7 +386,7 @@ local function getMaterial(x: number, z: number, h: number): Enum.Material
 
 	-- River bed and muddy banks
 	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
-	if riverDist <= 18 and h < 0.5 then
+	if riverDist <= 18 and currentH < 0.5 then
 		return Enum.Material.Mud
 	end
 
@@ -443,6 +448,163 @@ local function getMaterial(x: number, z: number, h: number): Enum.Material
 end
 
 TerrainGen.GetMaterial = getMaterial
+
+--[[
+	Collects sample points across the canonical terrain bounding volume:
+	- Coarse grid every 40 studs across [-1500, 1500] x [-1200, 1200] (including exact corners and edges)
+	- Named spec locations: Halt, Village, Station, Bridge, Crossing, Ridge, Hamlet
+	- Knolls, gully waypoints, river points, and corridor waypoints
+--]]
+type DryRunPoint = { x: number, z: number, label: string }
+
+local function collectDryRunPoints(): { DryRunPoint }
+	local points: { DryRunPoint } = {}
+
+	-- 1. Full bounds coarse grid (every 40 studs, covering corners and edges)
+	local minX = TerrainConfig.bounds.minX
+	local maxX = TerrainConfig.bounds.maxX
+	local minZ = TerrainConfig.bounds.minZ
+	local maxZ = TerrainConfig.bounds.maxZ
+
+	for x = minX, maxX, 40 do
+		for z = minZ, maxZ, 40 do
+			table.insert(points, { x = x, z = z, label = string.format("Grid (%.0f, %.0f)", x, z) })
+		end
+	end
+
+	-- 2. Spec locations
+	local specLocations: { { name: string, x: number, z: number } } = {
+		{ name = "Blackpine Halt", x = -620, z = -420 },
+		{ name = "Village Centre", x = 0, z = 60 },
+		{ name = "Station Plateau", x = 760, z = 40 },
+		{ name = "Road Bridge", x = -250, z = -110 },
+		{ name = "Log Crossing", x = -520, z = -90 },
+		{ name = "NW Ridge", x = -1300, z = -900 },
+		{ name = "Hamlet", x = -1100, z = 700 },
+	}
+	for _, loc in ipairs(specLocations) do
+		table.insert(points, { x = loc.x, z = loc.z, label = loc.name })
+	end
+
+	-- 3. Knolls
+	for _, k in ipairs(TerrainConfig.relief.knolls) do
+		table.insert(points, { x = k.x, z = k.z, label = "Knoll: " .. k.name })
+	end
+
+	-- 4. Gully waypoints
+	for i, pt in ipairs(TerrainConfig.relief.gully.waypoints) do
+		table.insert(points, { x = pt.x, z = pt.z, label = string.format("Gully pt %d", i) })
+	end
+
+	-- 5. River centerline points
+	for i, pt in ipairs(RIVER_POINTS) do
+		table.insert(points, { x = pt.x, z = pt.z, label = string.format("River pt %d", i) })
+	end
+
+	-- 6. Corridor waypoints
+	for i, pt in ipairs(RAIL_CORRIDOR) do
+		table.insert(points, { x = pt.x, z = pt.z, label = string.format("Rail pt %d", i) })
+	end
+	for i, pt in ipairs(ROAD_CORRIDOR) do
+		table.insert(points, { x = pt.x, z = pt.z, label = string.format("Road pt %d", i) })
+	end
+	for i, pt in ipairs(EAST_ROAD_CORRIDOR) do
+		table.insert(points, { x = pt.x, z = pt.z, label = string.format("East Road pt %d", i) })
+	end
+	for i, pt in ipairs(TRAIL_CORRIDOR) do
+		table.insert(points, { x = pt.x, z = pt.z, label = string.format("Trail pt %d", i) })
+	end
+
+	return points
+end
+
+--[[
+	Executes a safety dry run evaluating getHeight and getMaterial on all collected points.
+	Validates that:
+	- No errors are thrown
+	- Height is a valid number, not NaN, and within [-40, 220]
+	- Material returns a valid Enum.Material
+	Returns: (passed: boolean, totalSamples: number, errorCount: number, firstInput: string?, firstErr: string?, firstStack: string?)
+--]]
+local function runDryRun(): (boolean, number, number, string?, string?, string?)
+	local points = collectDryRunPoints()
+	local totalSamples = #points
+	local errorCount = 0
+	local firstInput: string? = nil
+	local firstErr: string? = nil
+	local firstStack: string? = nil
+
+	for _, pt in ipairs(points) do
+		local x = pt.x
+		local z = pt.z
+		local label = pt.label
+
+		local hVal: number? = nil
+		local hOk, hErr = xpcall(function()
+			local h = getHeight(x, z)
+			if typeof(h) ~= "number" then
+				error(string.format("returned non-number type '%s'", typeof(h)))
+			end
+			if h ~= h then
+				error("returned NaN")
+			end
+			if h < TerrainConfig.bounds.minY or h > TerrainConfig.bounds.maxY then
+				error(string.format("elevation %.2f outside allowed range [%.1f, %.1f]",
+					h, TerrainConfig.bounds.minY, TerrainConfig.bounds.maxY))
+			end
+			hVal = h
+		end, debug.traceback)
+
+		if not hOk then
+			errorCount += 1
+			if firstErr == nil then
+				firstInput = string.format("%s at (%.1f, %.1f)", label, x, z)
+				firstErr = tostring(hErr)
+				firstStack = debug.traceback()
+			end
+			warn(string.format("[TerrainGen] Dry run sample failure at %s (%.1f, %.1f):\n%s",
+				label, x, z, tostring(hErr)))
+		else
+			local matOk, matErr = xpcall(function()
+				local mat = getMaterial(x, z, hVal)
+				if mat == nil or typeof(mat) ~= "EnumItem" then
+					error(string.format("returned invalid material: %s", tostring(mat)))
+				end
+			end, debug.traceback)
+
+			if not matOk then
+				errorCount += 1
+				if firstErr == nil then
+					firstInput = string.format("%s at (%.1f, %.1f)", label, x, z)
+					firstErr = tostring(matErr)
+					firstStack = debug.traceback()
+				end
+				warn(string.format("[TerrainGen] Dry run sample failure at %s (%.1f, %.1f):\n%s",
+					label, x, z, tostring(matErr)))
+			end
+		end
+	end
+
+	local success = (errorCount == 0)
+	return success, totalSamples, errorCount, firstInput, firstErr, firstStack
+end
+
+--[[
+	Public dry run self-test callable from Studio Command Bar:
+		require(game.ServerScriptService.tools.TerrainGen).SelfTest()
+	Verifies getHeight and getMaterial across all sample points without clearing or modifying any terrain.
+--]]
+function TerrainGen.SelfTest(): boolean
+	print("[TerrainGen] Running SelfTest (mathematical dry run)...")
+	local success, totalSamples, errorCount = runDryRun()
+	if success then
+		print(string.format("[TerrainGen] SelfTest: PASS (%d samples checked, 0 errors)", totalSamples))
+		return true
+	else
+		warn(string.format("[TerrainGen] SelfTest: FAIL (%d samples checked, %d errors)", totalSamples, errorCount))
+		return false
+	end
+end
 
 --[[
 	Pre-clears existing terrain inside the canonical bounding volume using sub-blocks
@@ -701,7 +863,7 @@ end
 	Public entry point: Generates Chapter 2 terrain and writes to Workspace.Terrain.
 	Studio Edit Mode only.
 --]]
-function TerrainGen.Generate()
+function TerrainGen.Generate(): boolean
 	-- 1. Studio Edit Mode Guard
 	if not RunService:IsStudio() or RunService:IsRunning() then
 		error("TerrainGen can only be run in Studio edit mode.")
@@ -710,160 +872,192 @@ function TerrainGen.Generate()
 	local startTime = os.clock()
 	print(string.format("[TerrainGen] Initializing terrain generation with seed %d...", TerrainConfig.seed))
 
-	-- 2. ChangeHistoryService Recording for Ctrl+Z Undo support
+	-- 2. Pre-generation Dry Run Safety Guard (validates math BEFORE touching terrain)
+	print("[TerrainGen] Running pre-generation dry run safety checks...")
+	local dryRunPassed, sampleCount, errorCount, firstInput, firstErr, firstStack = runDryRun()
+	if not dryRunPassed then
+		warn(string.format("[TerrainGen] Dry run sample failure at %s:\n%s\nStack:\n%s",
+			tostring(firstInput),
+			tostring(firstErr),
+			tostring(firstStack)))
+		print("[TerrainGen] Dry run FAILED - terrain untouched")
+		return false
+	end
+	print(string.format("[TerrainGen] Dry run PASSED (%d samples verified, 0 errors). Proceeding with generation.", sampleCount))
+
+	-- 3. ChangeHistoryService Recording for Undo / Rollback support
 	local recording = ChangeHistoryService:TryBeginRecording("Generate Chapter 2 Terrain")
 
-	-- 3. Clear Bounding Volume
-	clearBounds()
-
-	-- 4. Apply Muted Material Colors and Water Properties
-	applyTerrainStyling()
-
-	-- 5. Chunked Voxel Generation
-	local terrain = Workspace.Terrain
-	local chunkSize = TerrainConfig.chunkSize
-	local voxelRes = TerrainConfig.voxelResolution
-
-	local minX = TerrainConfig.bounds.minX
-	local maxX = TerrainConfig.bounds.maxX
-	local minZ = TerrainConfig.bounds.minZ
-	local maxZ = TerrainConfig.bounds.maxZ
-	local minY = TerrainConfig.bounds.minY
-
-	local chunksX = (maxX - minX) / chunkSize
-	local chunksZ = (maxZ - minZ) / chunkSize
-	local totalChunks = chunksX * chunksZ
-	local chunkIndex = 0
+	-- 4. Generation Phase wrapped in xpcall for atomic rollback on error
 	local totalVoxelsWritten = 0
+	local genSuccess, genErr = xpcall(function()
+		-- Pre-clear bounding volume
+		clearBounds()
 
-	print(string.format("[TerrainGen] Generating %d horizontal chunks (%dx%d studs each)...", totalChunks, chunkSize, chunkSize))
+		-- Apply muted material colors and water properties
+		applyTerrainStyling()
 
-	for cx = 0, chunksX - 1 do
-		local chunkX0 = minX + cx * chunkSize
-		local chunkX1 = chunkX0 + chunkSize
+		-- Chunked voxel generation
+		local terrain = Workspace.Terrain
+		local chunkSize = TerrainConfig.chunkSize
+		local voxelRes = TerrainConfig.voxelResolution
 
-		for cz = 0, chunksZ - 1 do
-			chunkIndex += 1
-			local chunkZ0 = minZ + cz * chunkSize
-			local chunkZ1 = chunkZ0 + chunkSize
+		local minX = TerrainConfig.bounds.minX
+		local maxX = TerrainConfig.bounds.maxX
+		local minZ = TerrainConfig.bounds.minZ
+		local maxZ = TerrainConfig.bounds.maxZ
+		local minY = TerrainConfig.bounds.minY
 
-			-- Check if chunk intersects river footprint (center within 28 studs of river polyline)
-			local chunkMidX = (chunkX0 + chunkX1) * 0.5
-			local chunkMidZ = (chunkZ0 + chunkZ1) * 0.5
-			local chunkRiverDist, _ = distToPolyline(chunkMidX, chunkMidZ, RIVER_POINTS)
-			local isRiverChunk = (chunkRiverDist <= (chunkSize * 0.75 + 24))
+		local chunksX = (maxX - minX) / chunkSize
+		local chunksZ = (maxZ - minZ) / chunkSize
+		local totalChunks = chunksX * chunksZ
+		local chunkIndex = 0
 
-			-- Pre-evaluate column heights and materials across the 30x30 chunk grid
-			local sizeX = chunkSize / voxelRes
-			local sizeZ = chunkSize / voxelRes
+		print(string.format("[TerrainGen] Generating %d horizontal chunks (%dx%d studs each)...", totalChunks, chunkSize, chunkSize))
 
-			local columnH: { { number } } = table.create(sizeX)
-			local columnMat: { { Enum.Material } } = table.create(sizeX)
-			local chunkMaxH = minY
+		for cx = 0, chunksX - 1 do
+			local chunkX0 = minX + cx * chunkSize
+			local chunkX1 = chunkX0 + chunkSize
 
-			for ix = 1, sizeX do
-				local rowH = table.create(sizeZ)
-				local rowMat = table.create(sizeZ)
-				columnH[ix] = rowH
-				columnMat[ix] = rowMat
-				local worldX = chunkX0 + (ix - 0.5) * voxelRes
+			for cz = 0, chunksZ - 1 do
+				chunkIndex += 1
+				local chunkZ0 = minZ + cz * chunkSize
+				local chunkZ1 = chunkZ0 + chunkSize
 
-				for iz = 1, sizeZ do
-					local worldZ = chunkZ0 + (iz - 0.5) * voxelRes
-					local h = getHeight(worldX, worldZ)
-					local mat = getMaterial(worldX, worldZ, h)
-					rowH[iz] = h
-					rowMat[iz] = mat
-					if h > chunkMaxH then
-						chunkMaxH = h
-					end
-				end
-			end
+				-- Check if chunk intersects river footprint (center within 28 studs of river polyline)
+				local chunkMidX = (chunkX0 + chunkX1) * 0.5
+				local chunkMidZ = (chunkZ0 + chunkZ1) * 0.5
+				local chunkRiverDist, _ = distToPolyline(chunkMidX, chunkMidZ, RIVER_POINTS)
+				local isRiverChunk = (chunkRiverDist <= (chunkSize * 0.75 + 24))
 
-			-- Dynamic vertical slice: if chunk intersects river, ensure range includes water surface level (Y = -2)
-			local chunkY0 = minY -- -40 (ensures solid ground all the way to base)
-			local effectiveMaxH = if isRiverChunk then math.max(chunkMaxH, TerrainConfig.waterLevel + 4) else chunkMaxH
-			local chunkY1 = math.min(TerrainConfig.bounds.maxY, math.ceil((effectiveMaxH + 4) / voxelRes) * voxelRes)
-			chunkY1 = math.max(minY + voxelRes, chunkY1)
+				-- Pre-evaluate column heights and materials across the 30x30 chunk grid
+				local sizeX = chunkSize / voxelRes
+				local sizeZ = chunkSize / voxelRes
 
-			local sizeY = (chunkY1 - chunkY0) / voxelRes
-			local chunkVoxels = sizeX * sizeY * sizeZ
-			totalVoxelsWritten += chunkVoxels
+				local columnH: { { number } } = table.create(sizeX)
+				local columnMat: { { Enum.Material } } = table.create(sizeX)
+				local chunkMaxH = minY
 
-			-- Construct 3D voxel arrays
-			local materials = table.create(sizeX)
-			local occupancies = table.create(sizeX)
-
-			for ix = 1, sizeX do
-				local matY = table.create(sizeY)
-				local occY = table.create(sizeY)
-				materials[ix] = matY
-				occupancies[ix] = occY
-
-				local rowH = columnH[ix]
-				local rowMat = columnMat[ix]
-
-				for iy = 1, sizeY do
-					local matZ = table.create(sizeZ)
-					local occZ = table.create(sizeZ)
-					matY[iy] = matZ
-					occY[iy] = occZ
-
-					local botY = chunkY0 + (iy - 1) * voxelRes
-					local topY = chunkY0 + iy * voxelRes
+				for ix = 1, sizeX do
+					local rowH = table.create(sizeZ)
+					local rowMat = table.create(sizeZ)
+					columnH[ix] = rowH
+					columnMat[ix] = rowMat
+					local worldX = chunkX0 + (ix - 0.5) * voxelRes
 
 					for iz = 1, sizeZ do
-						local h = rowH[iz]
-						local mat = rowMat[iz]
+						local worldZ = chunkZ0 + (iz - 0.5) * voxelRes
+						local h = getHeight(worldX, worldZ)
+						local mat = getMaterial(worldX, worldZ, h)
+						rowH[iz] = h
+						rowMat[iz] = mat
+						if h > chunkMaxH then
+							chunkMaxH = h
+						end
+					end
+				end
 
-						if topY <= h then
-							-- Fully solid terrain
-							matZ[iz] = mat
-							occZ[iz] = 1.0
-						elseif botY < h and h < topY then
-							-- Terrain surface boundary
-							local occ = math.clamp((h - botY) / voxelRes, 0.05, 1.0)
-							matZ[iz] = mat
-							occZ[iz] = occ
-						else
-							-- Above terrain surface
-							if h < TerrainConfig.waterLevel and botY < TerrainConfig.waterLevel then
-								if topY <= TerrainConfig.waterLevel then
-									-- Fully submerged water
-									matZ[iz] = Enum.Material.Water
-									occZ[iz] = 1.0
-								else
-									-- Water surface boundary at Y = -2
-									matZ[iz] = Enum.Material.Water
-									occZ[iz] = math.clamp((TerrainConfig.waterLevel - botY) / voxelRes, 0.05, 1.0)
-								end
+				-- Dynamic vertical slice: if chunk intersects river, ensure range includes water surface level (Y = -2)
+				local chunkY0 = minY -- -40 (ensures solid ground all the way to base)
+				local effectiveMaxH = if isRiverChunk then math.max(chunkMaxH, TerrainConfig.waterLevel + 4) else chunkMaxH
+				local chunkY1 = math.min(TerrainConfig.bounds.maxY, math.ceil((effectiveMaxH + 4) / voxelRes) * voxelRes)
+				chunkY1 = math.max(minY + voxelRes, chunkY1)
+
+				local sizeY = (chunkY1 - chunkY0) / voxelRes
+				local chunkVoxels = sizeX * sizeY * sizeZ
+				totalVoxelsWritten += chunkVoxels
+
+				-- Construct 3D voxel arrays
+				local materials = table.create(sizeX)
+				local occupancies = table.create(sizeX)
+
+				for ix = 1, sizeX do
+					local matY = table.create(sizeY)
+					local occY = table.create(sizeY)
+					materials[ix] = matY
+					occupancies[ix] = occY
+
+					local rowH = columnH[ix]
+					local rowMat = columnMat[ix]
+
+					for iy = 1, sizeY do
+						local matZ = table.create(sizeZ)
+						local occZ = table.create(sizeZ)
+						matY[iy] = matZ
+						occY[iy] = occZ
+
+						local botY = chunkY0 + (iy - 1) * voxelRes
+						local topY = chunkY0 + iy * voxelRes
+
+						for iz = 1, sizeZ do
+							local h = rowH[iz]
+							local mat = rowMat[iz]
+
+							if topY <= h then
+								-- Fully solid terrain
+								matZ[iz] = mat
+								occZ[iz] = 1.0
+							elseif botY < h and h < topY then
+								-- Terrain surface boundary
+								local occ = math.clamp((h - botY) / voxelRes, 0.05, 1.0)
+								matZ[iz] = mat
+								occZ[iz] = occ
 							else
-								-- Air
-								matZ[iz] = Enum.Material.Air
-								occZ[iz] = 0.0
+								-- Above terrain surface
+								if h < TerrainConfig.waterLevel and botY < TerrainConfig.waterLevel then
+									if topY <= TerrainConfig.waterLevel then
+										-- Fully submerged water
+										matZ[iz] = Enum.Material.Water
+										occZ[iz] = 1.0
+									else
+										-- Water surface boundary at Y = -2
+										matZ[iz] = Enum.Material.Water
+										occZ[iz] = math.clamp((TerrainConfig.waterLevel - botY) / voxelRes, 0.05, 1.0)
+									end
+								else
+									-- Air
+									matZ[iz] = Enum.Material.Air
+									occZ[iz] = 0.0
+								end
 							end
 						end
 					end
 				end
-			end
 
-			-- Write chunk voxels to Workspace.Terrain
-			local regionMin = Vector3.new(chunkX0, chunkY0, chunkZ0)
-			local regionMax = Vector3.new(chunkX1, chunkY1, chunkZ1)
-			local region = Region3.new(regionMin, regionMax)
+				-- Write chunk voxels to Workspace.Terrain
+				local regionMin = Vector3.new(chunkX0, chunkY0, chunkZ0)
+				local regionMax = Vector3.new(chunkX1, chunkY1, chunkZ1)
+				local region = Region3.new(regionMin, regionMax)
 
-			terrain:WriteVoxels(region, voxelRes, materials, occupancies)
+				terrain:WriteVoxels(region, voxelRes, materials, occupancies)
 
-			-- Yield periodically and log progress
-			if chunkIndex % 25 == 0 or chunkIndex == totalChunks then
-				local progressPct = math.floor((chunkIndex / totalChunks) * 100)
-				print(string.format("[TerrainGen] Generating terrain... %d%% (chunk %d/%d)", progressPct, chunkIndex, totalChunks))
-				task.wait()
+				-- Yield periodically and log progress
+				if chunkIndex % 25 == 0 or chunkIndex == totalChunks then
+					local progressPct = math.floor((chunkIndex / totalChunks) * 100)
+					print(string.format("[TerrainGen] Generating terrain... %d%% (chunk %d/%d)", progressPct, chunkIndex, totalChunks))
+					task.wait()
+				end
 			end
 		end
+	end, debug.traceback)
+
+	if not genSuccess then
+		local rolledBack = false
+		if recording then
+			ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Cancel)
+			rolledBack = true
+		end
+
+		warn(string.format("[TerrainGen] Generation error occurred:\n%s", tostring(genErr)))
+		if rolledBack then
+			warn("[TerrainGen] Terrain generation rolled back via ChangeHistoryService:Cancel. Terrain restored to prior state.")
+		else
+			warn("[TerrainGen] Terrain generation failed and could not be rolled back (recording was nil).")
+		end
+		return false
 	end
 
-	-- 6. Complete Undo Recording
+	-- 5. Complete Undo Recording
 	if recording then
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end
@@ -871,13 +1065,15 @@ function TerrainGen.Generate()
 	local elapsed = os.clock() - startTime
 	print(string.format("[TerrainGen] Done: %d voxels written in %.1fs.", totalVoxelsWritten, elapsed))
 
-	-- 7. Verification Pass
+	-- 6. Verification Pass
 	local passed, warnings = runVerificationPass()
 	if warnings == 0 then
 		print(string.format("[TerrainGen] Verification complete: %d checks passed, 0 warnings. Corridor slopes all within limits. Key heights verified.", passed))
 	else
 		warn(string.format("[TerrainGen] Verification completed with %d warnings (%d checks passed).", warnings, passed))
 	end
+
+	return true
 end
 
 return TerrainGen

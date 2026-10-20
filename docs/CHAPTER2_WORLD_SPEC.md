@@ -133,15 +133,16 @@ This document defines the canonical geographic layout, dimensions, elevations, c
 - **Bloom:** Intensity $0.35$, Size $20.0$, Threshold $1.1$.
 - **SunRays:** Intensity $0.05$, Spread $0.6$.
 
-## 3. Lighting Environment (Dusk Profile)
-- **ClockTime:** $17.4$ (~5:24 PM, sun low over west ridge, long amber shadows).
-- **Brightness:** $1.6$.
-- **ExposureCompensation:** $+0.1$.
-- **Ambient:** Color3.fromRGB(46, 52, 68).
-- **OutdoorAmbient:** Color3.fromRGB(80, 88, 108).
-- **ColorShift_Top:** Color3.fromRGB(255, 170, 110).
-- **Atmosphere:** Density $0.38$, Offset $0.22$, Color (150, 162, 178), Decay (96, 88, 112), Glare $0.15$, Haze $1.6$.
-- **ColorCorrection:** Saturation $-0.12$, Contrast $0.10$, TintColor (236, 236, 255).
-- **Bloom:** Intensity $0.35$, Size $20.0$, Threshold $1.1$.
-- **SunRays:** Intensity $0.05$, Spread $0.6$.
+---
+
+## 4. Studio Generation & Testing Commands
+- **Self-Test (Dry Run only, zero terrain modified):**
+  ```luau
+  require(game.ServerScriptService.tools.TerrainGen).SelfTest()
+  ```
+- **Procedural Generation (Studio Edit Mode only):**
+  ```luau
+  require(game.ServerScriptService.tools.TerrainGen).Generate()
+  ```
+  *Features an automatic pre-clear dry run guard and ChangeHistoryService atomic undo rollback on error.*
 
