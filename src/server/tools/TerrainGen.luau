@@ -607,6 +607,80 @@ function TerrainGen.SelfTest(): boolean
 end
 
 --[[
+	Shared voxel construction rule: converts 2D column heightfield (sizeX x sizeZ)
+	into 3D materials and occupancies arrays across sizeY vertical voxel slices.
+	Used identically by chunked generation and the calibration test harness.
+--]]
+local function buildVoxelArrays(
+	sizeX: number,
+	sizeY: number,
+	sizeZ: number,
+	chunkY0: number,
+	voxelRes: number,
+	columnH: { { number } },
+	columnMat: { { Enum.Material } },
+	waterLevel: number
+): ({ { { Enum.Material } } }, { { { number } } })
+	local materials = table.create(sizeX)
+	local occupancies = table.create(sizeX)
+
+	for ix = 1, sizeX do
+		local matY = table.create(sizeY)
+		local occY = table.create(sizeY)
+		materials[ix] = matY
+		occupancies[ix] = occY
+
+		local rowH = columnH[ix]
+		local rowMat = columnMat[ix]
+
+		for iy = 1, sizeY do
+			local matZ = table.create(sizeZ)
+			local occZ = table.create(sizeZ)
+			matY[iy] = matZ
+			occY[iy] = occZ
+
+			local botY = chunkY0 + (iy - 1) * voxelRes
+			local topY = chunkY0 + iy * voxelRes
+
+			for iz = 1, sizeZ do
+				local h = rowH[iz]
+				local mat = rowMat[iz]
+
+				if topY <= h then
+					-- Fully solid terrain
+					matZ[iz] = mat
+					occZ[iz] = 1.0
+				elseif botY < h and h < topY then
+					-- Terrain surface boundary
+					local occ = math.clamp((h - botY) / voxelRes, 0.05, 1.0)
+					matZ[iz] = mat
+					occZ[iz] = occ
+				else
+					-- Above terrain surface
+					if h < waterLevel and botY < waterLevel then
+						if topY <= waterLevel then
+							-- Fully submerged water
+							matZ[iz] = Enum.Material.Water
+							occZ[iz] = 1.0
+						else
+							-- Water surface boundary at waterLevel
+							matZ[iz] = Enum.Material.Water
+							occZ[iz] = math.clamp((waterLevel - botY) / voxelRes, 0.05, 1.0)
+						end
+					else
+						-- Air
+						matZ[iz] = Enum.Material.Air
+						occZ[iz] = 0.0
+					end
+				end
+			end
+		end
+	end
+
+	return materials, occupancies
+end
+
+--[[
 	Pre-clears existing terrain inside the canonical bounding volume using sub-blocks
 	<= 1000 studs to safely comply with Roblox FillBlock dimension limits.
 --]]
@@ -967,62 +1041,17 @@ function TerrainGen.Generate(): boolean
 				local chunkVoxels = sizeX * sizeY * sizeZ
 				totalVoxelsWritten += chunkVoxels
 
-				-- Construct 3D voxel arrays
-				local materials = table.create(sizeX)
-				local occupancies = table.create(sizeX)
-
-				for ix = 1, sizeX do
-					local matY = table.create(sizeY)
-					local occY = table.create(sizeY)
-					materials[ix] = matY
-					occupancies[ix] = occY
-
-					local rowH = columnH[ix]
-					local rowMat = columnMat[ix]
-
-					for iy = 1, sizeY do
-						local matZ = table.create(sizeZ)
-						local occZ = table.create(sizeZ)
-						matY[iy] = matZ
-						occY[iy] = occZ
-
-						local botY = chunkY0 + (iy - 1) * voxelRes
-						local topY = chunkY0 + iy * voxelRes
-
-						for iz = 1, sizeZ do
-							local h = rowH[iz]
-							local mat = rowMat[iz]
-
-							if topY <= h then
-								-- Fully solid terrain
-								matZ[iz] = mat
-								occZ[iz] = 1.0
-							elseif botY < h and h < topY then
-								-- Terrain surface boundary
-								local occ = math.clamp((h - botY) / voxelRes, 0.05, 1.0)
-								matZ[iz] = mat
-								occZ[iz] = occ
-							else
-								-- Above terrain surface
-								if h < TerrainConfig.waterLevel and botY < TerrainConfig.waterLevel then
-									if topY <= TerrainConfig.waterLevel then
-										-- Fully submerged water
-										matZ[iz] = Enum.Material.Water
-										occZ[iz] = 1.0
-									else
-										-- Water surface boundary at Y = -2
-										matZ[iz] = Enum.Material.Water
-										occZ[iz] = math.clamp((TerrainConfig.waterLevel - botY) / voxelRes, 0.05, 1.0)
-									end
-								else
-									-- Air
-									matZ[iz] = Enum.Material.Air
-									occZ[iz] = 0.0
-								end
-							end
-						end
-					end
-				end
+				-- Construct 3D voxel arrays using shared voxel construction rule
+				local materials, occupancies = buildVoxelArrays(
+					sizeX,
+					sizeY,
+					sizeZ,
+					chunkY0,
+					voxelRes,
+					columnH,
+					columnMat,
+					TerrainConfig.waterLevel
+				)
 
 				-- Write chunk voxels to Workspace.Terrain
 				local regionMin = Vector3.new(chunkX0, chunkY0, chunkZ0)
@@ -1073,6 +1102,301 @@ function TerrainGen.Generate(): boolean
 		warn(string.format("[TerrainGen] Verification completed with %d warnings (%d checks passed).", warnings, passed))
 	end
 
+	return true
+end
+
+--[[
+	Pre-clears / restores the scratch calibration volume outside playable bounds:
+	X: 1800..2200, Z: -200..200, Y: -40..100.
+--]]
+local function clearScratchArea()
+	local terrain = Workspace.Terrain
+	local center = Vector3.new(2000, 30, 0)
+	local size = Vector3.new(400, 140, 400)
+	terrain:FillBlock(CFrame.new(center), size, Enum.Material.Air)
+	task.wait()
+end
+
+--[[
+	Studio-only calibration test harness.
+	Executes controlled voxel tests inside the scratch area (X: 1800..2200, Z: -200..200, Y: -40..100)
+	using the identical voxel construction rule (buildVoxelArrays) as Generate().
+	Always cleans up the scratch area when complete or on failure.
+--]]
+function TerrainGen.Calibrate(): boolean
+	-- 1. Studio Edit Mode Guard
+	if not RunService:IsStudio() or RunService:IsRunning() then
+		error("TerrainGen can only be run in Studio edit mode.")
+	end
+
+	print("[TerrainGen] Starting calibration run in scratch area (X: 1800..2200, Z: -200..200, Y: -40..100)...")
+	local terrain = Workspace.Terrain
+
+	-- Pre-clear scratch area
+	clearScratchArea()
+
+	local ok, err = xpcall(function()
+		local voxelRes = TerrainConfig.voxelResolution
+
+		-- =========================================================================
+		-- TEST A: Height Offset Calibration
+		-- Flat 32x32 stud patches at target heights:
+		-- -6, -5, -4, -3.8, -3, -2, -1, 0, 1, 2, 3, 4, 10, 38, 55
+		-- Raycast down at each patch center (IgnoreWater = true).
+		-- =========================================================================
+		local testAHeights = { -6, -5, -4, -3.8, -3, -2, -1, 0, 1, 2, 3, 4, 10, 38, 55 }
+		local testARows: { { target: number, measured: number?, delta: number? } } = {}
+
+		local patchSize = 32
+		local voxCols = patchSize / voxelRes -- 8
+
+		for i, targetH in ipairs(testAHeights) do
+			local col = (i - 1) % 5
+			local row = math.floor((i - 1) / 5)
+			local x0 = 1820 + col * 70
+			local z0 = -160 + row * 80
+			local x1 = x0 + patchSize
+			local z1 = z0 + patchSize
+
+			local chunkY0 = -40
+			local effectiveMaxH = math.max(targetH, TerrainConfig.waterLevel + 4)
+			local chunkY1 = math.min(100, math.ceil((effectiveMaxH + 4) / voxelRes) * voxelRes)
+			chunkY1 = math.max(chunkY0 + voxelRes, chunkY1)
+			local sizeY = (chunkY1 - chunkY0) / voxelRes
+
+			local colH: { { number } } = table.create(voxCols)
+			local colMat: { { Enum.Material } } = table.create(voxCols)
+			for ix = 1, voxCols do
+				local rowH = table.create(voxCols)
+				local rowMat = table.create(voxCols)
+				colH[ix] = rowH
+				colMat[ix] = rowMat
+				for iz = 1, voxCols do
+					rowH[iz] = targetH
+					rowMat[iz] = Enum.Material.Ground
+				end
+			end
+
+			local mats, occs = buildVoxelArrays(voxCols, sizeY, voxCols, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
+			local region = Region3.new(Vector3.new(x0, chunkY0, z0), Vector3.new(x1, chunkY1, z1))
+			terrain:WriteVoxels(region, voxelRes, mats, occs)
+
+			-- Raycast at patch center
+			local cx = x0 + patchSize * 0.5
+			local cz = z0 + patchSize * 0.5
+			local rayOrigin = Vector3.new(cx, 120, cz)
+			local rayDir = Vector3.new(0, -180, 0)
+			local rayParams = RaycastParams.new()
+			rayParams.FilterType = Enum.RaycastFilterType.Include
+			rayParams.FilterDescendantsInstances = { terrain }
+			rayParams.IgnoreWater = true
+
+			local hit = Workspace:Raycast(rayOrigin, rayDir, rayParams)
+			if hit then
+				local measY = hit.Position.Y
+				table.insert(testARows, { target = targetH, measured = measY, delta = measY - targetH })
+			else
+				table.insert(testARows, { target = targetH, measured = nil, delta = nil })
+			end
+		end
+
+		-- =========================================================================
+		-- TEST B: Shallow Water & Bed Voxel Calibration
+		-- Patches with bed heights -6, -5, -4.5, -4, -3.8, -3
+		-- Water written at waterLevel (-2.0) exactly as Generate does.
+		-- Raycast with IgnoreWater = false (water surface) and IgnoreWater = true (bed).
+		-- =========================================================================
+		local testBHeights = { -6, -5, -4.5, -4, -3.8, -3 }
+		local testBRows: { { bedTarget: number, waterPresent: boolean, waterSurfaceY: number?, bedY: number?, depth: number? } } = {}
+
+		for i, bedH in ipairs(testBHeights) do
+			local x0 = 1820 + (i - 1) * 60
+			local z0 = 70
+			local x1 = x0 + patchSize
+			local z1 = z0 + patchSize
+
+			local chunkY0 = -40
+			local chunkY1 = 16
+			local sizeY = (chunkY1 - chunkY0) / voxelRes
+
+			local colH: { { number } } = table.create(voxCols)
+			local colMat: { { Enum.Material } } = table.create(voxCols)
+			for ix = 1, voxCols do
+				local rowH = table.create(voxCols)
+				local rowMat = table.create(voxCols)
+				colH[ix] = rowH
+				colMat[ix] = rowMat
+				for iz = 1, voxCols do
+					rowH[iz] = bedH
+					rowMat[iz] = Enum.Material.Mud
+				end
+			end
+
+			local mats, occs = buildVoxelArrays(voxCols, sizeY, voxCols, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
+			local region = Region3.new(Vector3.new(x0, chunkY0, z0), Vector3.new(x1, chunkY1, z1))
+			terrain:WriteVoxels(region, voxelRes, mats, occs)
+
+			-- Raycast 1: Water surface (IgnoreWater = false)
+			local cx = x0 + patchSize * 0.5
+			local cz = z0 + patchSize * 0.5
+			local rayParamsWater = RaycastParams.new()
+			rayParamsWater.FilterType = Enum.RaycastFilterType.Include
+			rayParamsWater.FilterDescendantsInstances = { terrain }
+			rayParamsWater.IgnoreWater = false
+
+			local hitWater = Workspace:Raycast(Vector3.new(cx, 40, cz), Vector3.new(0, -80, 0), rayParamsWater)
+			local waterPresent = (hitWater ~= nil and hitWater.Material == Enum.Material.Water)
+			local waterSurfaceY = if waterPresent and hitWater then hitWater.Position.Y else nil
+
+			-- Raycast 2: Bed (IgnoreWater = true)
+			local rayParamsBed = RaycastParams.new()
+			rayParamsBed.FilterType = Enum.RaycastFilterType.Include
+			rayParamsBed.FilterDescendantsInstances = { terrain }
+			rayParamsBed.IgnoreWater = true
+
+			local hitBed = Workspace:Raycast(Vector3.new(cx, 40, cz), Vector3.new(0, -80, 0), rayParamsBed)
+			local bedY = if hitBed then hitBed.Position.Y else nil
+			local depth = if (waterPresent and waterSurfaceY and bedY) then (waterSurfaceY - bedY) else nil
+
+			table.insert(testBRows, {
+				bedTarget = bedH,
+				waterPresent = waterPresent,
+				waterSurfaceY = waterSurfaceY,
+				bedY = bedY,
+				depth = depth,
+			})
+		end
+
+		-- =========================================================================
+		-- TEST C: Horizontal Edge Calibration
+		-- One solid 32 by 32 stud block at height 20 with air around it.
+		-- Raycast down along X in 0.5-stud steps through its edge; do same along Z.
+		-- =========================================================================
+		local regX0 = 1800
+		local regZ0 = 136
+		local regX1 = 1864 -- 64 studs (16 voxels)
+		local regZ1 = 200 -- 64 studs (16 voxels)
+		local regSizeX = (regX1 - regX0) / voxelRes
+		local regSizeZ = (regZ1 - regZ0) / voxelRes
+
+		local blockX0 = 1816
+		local blockX1 = 1848 -- 32 studs wide
+		local blockZ0 = 152
+		local blockZ1 = 184 -- 32 studs deep
+		local blockHeight = 20.0
+
+		local chunkY0 = -40
+		local chunkY1 = 32
+		local sizeY = (chunkY1 - chunkY0) / voxelRes
+
+		local colH: { { number } } = table.create(regSizeX)
+		local colMat: { { Enum.Material } } = table.create(regSizeX)
+		for ix = 1, regSizeX do
+			local rowH = table.create(regSizeZ)
+			local rowMat = table.create(regSizeZ)
+			colH[ix] = rowH
+			colMat[ix] = rowMat
+			local wx = regX0 + (ix - 0.5) * voxelRes
+			for iz = 1, regSizeZ do
+				local wz = regZ0 + (iz - 0.5) * voxelRes
+				if wx >= blockX0 and wx < blockX1 and wz >= blockZ0 and wz < blockZ1 then
+					rowH[iz] = blockHeight
+					rowMat[iz] = Enum.Material.Ground
+				else
+					rowH[iz] = -40
+					rowMat[iz] = Enum.Material.Air
+				end
+			end
+		end
+
+		local mats, occs = buildVoxelArrays(regSizeX, sizeY, regSizeZ, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
+		local region = Region3.new(Vector3.new(regX0, chunkY0, regZ0), Vector3.new(regX1, chunkY1, regZ1))
+		terrain:WriteVoxels(region, voxelRes, mats, occs)
+
+		-- Scan along X through West edge (intended blockX0 = 1816.0)
+		local measuredEdgeX: number? = nil
+		local midZ = (blockZ0 + blockZ1) * 0.5 -- 168.0
+		local rayParamsEdge = RaycastParams.new()
+		rayParamsEdge.FilterType = Enum.RaycastFilterType.Include
+		rayParamsEdge.FilterDescendantsInstances = { terrain }
+		rayParamsEdge.IgnoreWater = true
+
+		for step = 0, 16 do
+			local sx = 1812.0 + step * 0.5
+			local hit = Workspace:Raycast(Vector3.new(sx, 50, midZ), Vector3.new(0, -70, 0), rayParamsEdge)
+			if hit and hit.Position.Y > 0 then
+				measuredEdgeX = sx
+				break
+			end
+		end
+
+		-- Scan along Z through South edge (intended blockZ0 = 152.0)
+		local measuredEdgeZ: number? = nil
+		local midX = (blockX0 + blockX1) * 0.5 -- 1832.0
+
+		for step = 0, 16 do
+			local sz = 148.0 + step * 0.5
+			local hit = Workspace:Raycast(Vector3.new(midX, 50, sz), Vector3.new(0, -70, 0), rayParamsEdge)
+			if hit and hit.Position.Y > 0 then
+				measuredEdgeZ = sz
+				break
+			end
+		end
+
+		-- =========================================================================
+		-- PRINT CALIBRATION RESULTS TABLES
+		-- =========================================================================
+		print("\n[TerrainGen] ========================================================")
+		print("[TerrainGen] TEST A: Vertical Height Calibration (IgnoreWater = true)")
+		print("[TerrainGen] --------------------------------------------------------")
+		print(string.format("[TerrainGen] %-10s | %-12s | %-12s", "Target Y", "Measured Y", "Delta Y"))
+		print("[TerrainGen] --------------------------------------------------------")
+		for _, row in ipairs(testARows) do
+			local measStr = if row.measured then string.format("%8.2f", row.measured) else "NO HIT"
+			local deltaStr = if row.delta then string.format("%+8.2f", row.delta) else "N/A"
+			print(string.format("[TerrainGen] %10.2f | %12s | %12s", row.target, measStr, deltaStr))
+		end
+
+		print("\n[TerrainGen] ==================================================================================")
+		print("[TerrainGen] TEST B: Shallow Water & Bed Voxel Calibration (waterLevel = -2.00)")
+		print("[TerrainGen] ----------------------------------------------------------------------------------")
+		print(string.format("[TerrainGen] %-10s | %-13s | %-15s | %-14s | %-10s",
+			"Bed Target", "Water Present", "Water Surface Y", "Measured Bed Y", "Wade Depth"))
+		print("[TerrainGen] ----------------------------------------------------------------------------------")
+		for _, row in ipairs(testBRows) do
+			local presStr = if row.waterPresent then "YES" else "NO (GAP)"
+			local surfStr = if row.waterSurfaceY then string.format("%8.2f", row.waterSurfaceY) else "N/A"
+			local bedStr = if row.bedY then string.format("%8.2f", row.bedY) else "NO HIT"
+			local depthStr = if row.depth then string.format("%8.2f", row.depth) else "0.00"
+			print(string.format("[TerrainGen] %10.2f | %13s | %15s | %14s | %10s",
+				row.bedTarget, presStr, surfStr, bedStr, depthStr))
+		end
+
+		print("\n[TerrainGen] ==================================================================================")
+		print("[TerrainGen] TEST C: Horizontal Edge Calibration (0.5-stud step scan, block height = 20)")
+		print("[TerrainGen] ----------------------------------------------------------------------------------")
+		print(string.format("[TerrainGen] %-6s | %-14s | %-14s | %-14s", "Axis", "Intended Edge", "Measured Edge", "Delta"))
+		print("[TerrainGen] ----------------------------------------------------------------------------------")
+		local deltaX = if measuredEdgeX then measuredEdgeX - blockX0 else nil
+		local deltaZ = if measuredEdgeZ then measuredEdgeZ - blockZ0 else nil
+		print(string.format("[TerrainGen] %-6s | %14.2f | %14s | %14s",
+			"X", blockX0, if measuredEdgeX then string.format("%.2f", measuredEdgeX) else "NO HIT",
+			if deltaX then string.format("%+.2f", deltaX) else "N/A"))
+		print(string.format("[TerrainGen] %-6s | %14.2f | %14s | %14s",
+			"Z", blockZ0, if measuredEdgeZ then string.format("%.2f", measuredEdgeZ) else "NO HIT",
+			if deltaZ then string.format("%+.2f", deltaZ) else "N/A"))
+		print("[TerrainGen] ==================================================================================\n")
+	end, debug.traceback)
+
+	-- Always clear scratch area back to Air
+	clearScratchArea()
+
+	if not ok then
+		warn(string.format("[TerrainGen] Calibration error occurred:\n%s", tostring(err)))
+		return false
+	end
+
+	print("[TerrainGen] Calibrate done, scratch area cleared")
 	return true
 end
 
