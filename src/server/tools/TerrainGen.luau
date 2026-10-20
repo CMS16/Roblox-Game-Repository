@@ -1118,6 +1118,62 @@ local function clearScratchArea()
 end
 
 --[[
+	Safe wrapper for WriteVoxels used by all Calibrate writes.
+	Asserts min and max are integer multiples of voxelRes (4 studs) and array dimensions
+	match the region (size / 4) before calling WriteVoxels, with a clear warn() message on failure.
+--]]
+local function safeWriteVoxels(
+	terrain: Terrain,
+	region: Region3,
+	voxelRes: number,
+	materials: { { { Enum.Material } } },
+	occupancies: { { { number } } }
+)
+	local min = region.CFrame.Position - region.Size * 0.5
+	local max = region.CFrame.Position + region.Size * 0.5
+
+	local function isMultipleOf4(val: number): boolean
+		local r = math.abs(val) % voxelRes
+		return r < 0.001 or math.abs(r - voxelRes) < 0.001
+	end
+
+	local minOk = isMultipleOf4(min.X) and isMultipleOf4(min.Y) and isMultipleOf4(min.Z)
+	local maxOk = isMultipleOf4(max.X) and isMultipleOf4(max.Y) and isMultipleOf4(max.Z)
+
+	local expSizeX = math.round(region.Size.X / voxelRes)
+	local expSizeY = math.round(region.Size.Y / voxelRes)
+	local expSizeZ = math.round(region.Size.Z / voxelRes)
+
+	local actualSizeX = #materials
+	local actualSizeY = if actualSizeX > 0 and materials[1] then #materials[1] else 0
+	local actualSizeZ = if actualSizeY > 0 and materials[1][1] then #materials[1][1] else 0
+
+	local dimsMatch = (actualSizeX == expSizeX and actualSizeY == expSizeY and actualSizeZ == expSizeZ)
+
+	if not (minOk and maxOk and dimsMatch) then
+		warn(string.format(
+			"[TerrainGen] safeWriteVoxels alignment or dimension mismatch!\n" ..
+			"  Region Min: (%.2f, %.2f, %.2f) [Multiples of 4: %s]\n" ..
+			"  Region Max: (%.2f, %.2f, %.2f) [Multiples of 4: %s]\n" ..
+			"  Region Size: (%.2f, %.2f, %.2f)\n" ..
+			"  Expected Dims (Size / %d): [%d, %d, %d]\n" ..
+			"  Actual Array Dims: [%d, %d, %d]",
+			min.X, min.Y, min.Z, tostring(minOk),
+			max.X, max.Y, max.Z, tostring(maxOk),
+			region.Size.X, region.Size.Y, region.Size.Z,
+			voxelRes, expSizeX, expSizeY, expSizeZ,
+			actualSizeX, actualSizeY, actualSizeZ
+		))
+		assert(minOk and maxOk, string.format("Region3 min (%.2f, %.2f, %.2f) and max (%.2f, %.2f, %.2f) must be multiples of 4",
+			min.X, min.Y, min.Z, max.X, max.Y, max.Z))
+		assert(dimsMatch, string.format("Array dimensions [%d, %d, %d] must match region size / 4 [%d, %d, %d]",
+			actualSizeX, actualSizeY, actualSizeZ, expSizeX, expSizeY, expSizeZ))
+	end
+
+	terrain:WriteVoxels(region, voxelRes, materials, occupancies)
+end
+
+--[[
 	Studio-only calibration test harness.
 	Executes controlled voxel tests inside the scratch area (X: 1800..2200, Z: -200..200, Y: -40..100)
 	using the identical voxel construction rule (buildVoxelArrays) as Generate().
@@ -1145,16 +1201,15 @@ function TerrainGen.Calibrate(): boolean
 		-- Raycast down at each patch center (IgnoreWater = true).
 		-- =========================================================================
 		local testAHeights = { -6, -5, -4, -3.8, -3, -2, -1, 0, 1, 2, 3, 4, 10, 38, 55 }
-		local testARows: { { target: number, measured: number?, delta: number? } } = {}
+		local testARows: { { target: number, measured: number?, delta: number?, cx: number, cz: number } } = {}
 
 		local patchSize = 32
-		local voxCols = patchSize / voxelRes -- 8
 
 		for i, targetH in ipairs(testAHeights) do
 			local col = (i - 1) % 5
 			local row = math.floor((i - 1) / 5)
-			local x0 = 1820 + col * 70
-			local z0 = -160 + row * 80
+			local x0 = 1820 + col * 72 -- Multiple of 4 (72 = 18 * 4)
+			local z0 = -160 + row * 80 -- Multiple of 4 (80 = 20 * 4)
 			local x1 = x0 + patchSize
 			local z1 = z0 + patchSize
 
@@ -1162,24 +1217,28 @@ function TerrainGen.Calibrate(): boolean
 			local effectiveMaxH = math.max(targetH, TerrainConfig.waterLevel + 4)
 			local chunkY1 = math.min(100, math.ceil((effectiveMaxH + 4) / voxelRes) * voxelRes)
 			chunkY1 = math.max(chunkY0 + voxelRes, chunkY1)
-			local sizeY = (chunkY1 - chunkY0) / voxelRes
 
-			local colH: { { number } } = table.create(voxCols)
-			local colMat: { { Enum.Material } } = table.create(voxCols)
-			for ix = 1, voxCols do
-				local rowH = table.create(voxCols)
-				local rowMat = table.create(voxCols)
+			local rawRegion = Region3.new(Vector3.new(x0, chunkY0, z0), Vector3.new(x1, chunkY1, z1))
+			local region = rawRegion:ExpandToGrid(voxelRes)
+			local sizeX = math.round(region.Size.X / voxelRes)
+			local sizeY = math.round(region.Size.Y / voxelRes)
+			local sizeZ = math.round(region.Size.Z / voxelRes)
+
+			local colH: { { number } } = table.create(sizeX)
+			local colMat: { { Enum.Material } } = table.create(sizeX)
+			for ix = 1, sizeX do
+				local rowH = table.create(sizeZ)
+				local rowMat = table.create(sizeZ)
 				colH[ix] = rowH
 				colMat[ix] = rowMat
-				for iz = 1, voxCols do
+				for iz = 1, sizeZ do
 					rowH[iz] = targetH
 					rowMat[iz] = Enum.Material.Ground
 				end
 			end
 
-			local mats, occs = buildVoxelArrays(voxCols, sizeY, voxCols, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
-			local region = Region3.new(Vector3.new(x0, chunkY0, z0), Vector3.new(x1, chunkY1, z1))
-			terrain:WriteVoxels(region, voxelRes, mats, occs)
+			local mats, occs = buildVoxelArrays(sizeX, sizeY, sizeZ, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
+			safeWriteVoxels(terrain, region, voxelRes, mats, occs)
 
 			-- Raycast at patch center
 			local cx = x0 + patchSize * 0.5
@@ -1194,9 +1253,9 @@ function TerrainGen.Calibrate(): boolean
 			local hit = Workspace:Raycast(rayOrigin, rayDir, rayParams)
 			if hit then
 				local measY = hit.Position.Y
-				table.insert(testARows, { target = targetH, measured = measY, delta = measY - targetH })
+				table.insert(testARows, { target = targetH, measured = measY, delta = measY - targetH, cx = cx, cz = cz })
 			else
-				table.insert(testARows, { target = targetH, measured = nil, delta = nil })
+				table.insert(testARows, { target = targetH, measured = nil, delta = nil, cx = cx, cz = cz })
 			end
 		end
 
@@ -1207,34 +1266,38 @@ function TerrainGen.Calibrate(): boolean
 		-- Raycast with IgnoreWater = false (water surface) and IgnoreWater = true (bed).
 		-- =========================================================================
 		local testBHeights = { -6, -5, -4.5, -4, -3.8, -3 }
-		local testBRows: { { bedTarget: number, waterPresent: boolean, waterSurfaceY: number?, bedY: number?, depth: number? } } = {}
+		local testBRows: { { bedTarget: number, waterPresent: boolean, waterSurfaceY: number?, bedY: number?, depth: number?, cx: number, cz: number } } = {}
 
 		for i, bedH in ipairs(testBHeights) do
-			local x0 = 1820 + (i - 1) * 60
-			local z0 = 70
+			local x0 = 1820 + (i - 1) * 60 -- Multiple of 4 (60 = 15 * 4)
+			local z0 = 72 -- Multiple of 4 (72 = 18 * 4)
 			local x1 = x0 + patchSize
 			local z1 = z0 + patchSize
 
 			local chunkY0 = -40
 			local chunkY1 = 16
-			local sizeY = (chunkY1 - chunkY0) / voxelRes
 
-			local colH: { { number } } = table.create(voxCols)
-			local colMat: { { Enum.Material } } = table.create(voxCols)
-			for ix = 1, voxCols do
-				local rowH = table.create(voxCols)
-				local rowMat = table.create(voxCols)
+			local rawRegion = Region3.new(Vector3.new(x0, chunkY0, z0), Vector3.new(x1, chunkY1, z1))
+			local region = rawRegion:ExpandToGrid(voxelRes)
+			local sizeX = math.round(region.Size.X / voxelRes)
+			local sizeY = math.round(region.Size.Y / voxelRes)
+			local sizeZ = math.round(region.Size.Z / voxelRes)
+
+			local colH: { { number } } = table.create(sizeX)
+			local colMat: { { Enum.Material } } = table.create(sizeX)
+			for ix = 1, sizeX do
+				local rowH = table.create(sizeZ)
+				local rowMat = table.create(sizeZ)
 				colH[ix] = rowH
 				colMat[ix] = rowMat
-				for iz = 1, voxCols do
+				for iz = 1, sizeZ do
 					rowH[iz] = bedH
 					rowMat[iz] = Enum.Material.Mud
 				end
 			end
 
-			local mats, occs = buildVoxelArrays(voxCols, sizeY, voxCols, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
-			local region = Region3.new(Vector3.new(x0, chunkY0, z0), Vector3.new(x1, chunkY1, z1))
-			terrain:WriteVoxels(region, voxelRes, mats, occs)
+			local mats, occs = buildVoxelArrays(sizeX, sizeY, sizeZ, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
+			safeWriteVoxels(terrain, region, voxelRes, mats, occs)
 
 			-- Raycast 1: Water surface (IgnoreWater = false)
 			local cx = x0 + patchSize * 0.5
@@ -1264,6 +1327,8 @@ function TerrainGen.Calibrate(): boolean
 				waterSurfaceY = waterSurfaceY,
 				bedY = bedY,
 				depth = depth,
+				cx = cx,
+				cz = cz,
 			})
 		end
 
@@ -1276,18 +1341,20 @@ function TerrainGen.Calibrate(): boolean
 		local regZ0 = 136
 		local regX1 = 1864 -- 64 studs (16 voxels)
 		local regZ1 = 200 -- 64 studs (16 voxels)
-		local regSizeX = (regX1 - regX0) / voxelRes
-		local regSizeZ = (regZ1 - regZ0) / voxelRes
+		local chunkY0 = -40
+		local chunkY1 = 32
+
+		local rawRegion = Region3.new(Vector3.new(regX0, chunkY0, regZ0), Vector3.new(regX1, chunkY1, regZ1))
+		local region = rawRegion:ExpandToGrid(voxelRes)
+		local regSizeX = math.round(region.Size.X / voxelRes)
+		local regSizeY = math.round(region.Size.Y / voxelRes)
+		local regSizeZ = math.round(region.Size.Z / voxelRes)
 
 		local blockX0 = 1816
 		local blockX1 = 1848 -- 32 studs wide
 		local blockZ0 = 152
 		local blockZ1 = 184 -- 32 studs deep
 		local blockHeight = 20.0
-
-		local chunkY0 = -40
-		local chunkY1 = 32
-		local sizeY = (chunkY1 - chunkY0) / voxelRes
 
 		local colH: { { number } } = table.create(regSizeX)
 		local colMat: { { Enum.Material } } = table.create(regSizeX)
@@ -1309,9 +1376,8 @@ function TerrainGen.Calibrate(): boolean
 			end
 		end
 
-		local mats, occs = buildVoxelArrays(regSizeX, sizeY, regSizeZ, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
-		local region = Region3.new(Vector3.new(regX0, chunkY0, regZ0), Vector3.new(regX1, chunkY1, regZ1))
-		terrain:WriteVoxels(region, voxelRes, mats, occs)
+		local mats, occs = buildVoxelArrays(regSizeX, regSizeY, regSizeZ, chunkY0, voxelRes, colH, colMat, TerrainConfig.waterLevel)
+		safeWriteVoxels(terrain, region, voxelRes, mats, occs)
 
 		-- Scan along X through West edge (intended blockX0 = 1816.0)
 		local measuredEdgeX: number? = nil
@@ -1349,43 +1415,53 @@ function TerrainGen.Calibrate(): boolean
 		print("\n[TerrainGen] ========================================================")
 		print("[TerrainGen] TEST A: Vertical Height Calibration (IgnoreWater = true)")
 		print("[TerrainGen] --------------------------------------------------------")
-		print(string.format("[TerrainGen] %-10s | %-12s | %-12s", "Target Y", "Measured Y", "Delta Y"))
+		print(string.format("[TerrainGen] %-10s | %-24s | %-12s", "Target Y", "Measured Y", "Delta Y"))
 		print("[TerrainGen] --------------------------------------------------------")
 		for _, row in ipairs(testARows) do
-			local measStr = if row.measured then string.format("%8.2f", row.measured) else "NO HIT"
+			local measStr = if row.measured
+				then string.format("%8.2f", row.measured)
+				else string.format("NO HIT (%.1f, %.1f)", row.cx, row.cz)
 			local deltaStr = if row.delta then string.format("%+8.2f", row.delta) else "N/A"
-			print(string.format("[TerrainGen] %10.2f | %12s | %12s", row.target, measStr, deltaStr))
+			print(string.format("[TerrainGen] %10.2f | %24s | %12s", row.target, measStr, deltaStr))
 		end
 
-		print("\n[TerrainGen] ==================================================================================")
+		print("\n[TerrainGen] ==============================================================================================")
 		print("[TerrainGen] TEST B: Shallow Water & Bed Voxel Calibration (waterLevel = -2.00)")
-		print("[TerrainGen] ----------------------------------------------------------------------------------")
-		print(string.format("[TerrainGen] %-10s | %-13s | %-15s | %-14s | %-10s",
+		print("[TerrainGen] ----------------------------------------------------------------------------------------------")
+		print(string.format("[TerrainGen] %-10s | %-24s | %-15s | %-24s | %-10s",
 			"Bed Target", "Water Present", "Water Surface Y", "Measured Bed Y", "Wade Depth"))
-		print("[TerrainGen] ----------------------------------------------------------------------------------")
+		print("[TerrainGen] ----------------------------------------------------------------------------------------------")
 		for _, row in ipairs(testBRows) do
-			local presStr = if row.waterPresent then "YES" else "NO (GAP)"
+			local presStr = if row.waterPresent
+				then "YES"
+				else string.format("NO (GAP at %.1f, %.1f)", row.cx, row.cz)
 			local surfStr = if row.waterSurfaceY then string.format("%8.2f", row.waterSurfaceY) else "N/A"
-			local bedStr = if row.bedY then string.format("%8.2f", row.bedY) else "NO HIT"
+			local bedStr = if row.bedY
+				then string.format("%8.2f", row.bedY)
+				else string.format("NO HIT (%.1f, %.1f)", row.cx, row.cz)
 			local depthStr = if row.depth then string.format("%8.2f", row.depth) else "0.00"
-			print(string.format("[TerrainGen] %10.2f | %13s | %15s | %14s | %10s",
+			print(string.format("[TerrainGen] %10.2f | %24s | %15s | %24s | %10s",
 				row.bedTarget, presStr, surfStr, bedStr, depthStr))
 		end
 
-		print("\n[TerrainGen] ==================================================================================")
+		print("\n[TerrainGen] ==============================================================================================")
 		print("[TerrainGen] TEST C: Horizontal Edge Calibration (0.5-stud step scan, block height = 20)")
-		print("[TerrainGen] ----------------------------------------------------------------------------------")
-		print(string.format("[TerrainGen] %-6s | %-14s | %-14s | %-14s", "Axis", "Intended Edge", "Measured Edge", "Delta"))
-		print("[TerrainGen] ----------------------------------------------------------------------------------")
+		print("[TerrainGen] ----------------------------------------------------------------------------------------------")
+		print(string.format("[TerrainGen] %-6s | %-14s | %-42s | %-14s", "Axis", "Intended Edge", "Measured Edge", "Delta"))
+		print("[TerrainGen] ----------------------------------------------------------------------------------------------")
 		local deltaX = if measuredEdgeX then measuredEdgeX - blockX0 else nil
 		local deltaZ = if measuredEdgeZ then measuredEdgeZ - blockZ0 else nil
-		print(string.format("[TerrainGen] %-6s | %14.2f | %14s | %14s",
-			"X", blockX0, if measuredEdgeX then string.format("%.2f", measuredEdgeX) else "NO HIT",
-			if deltaX then string.format("%+.2f", deltaX) else "N/A"))
-		print(string.format("[TerrainGen] %-6s | %14.2f | %14s | %14s",
-			"Z", blockZ0, if measuredEdgeZ then string.format("%.2f", measuredEdgeZ) else "NO HIT",
-			if deltaZ then string.format("%+.2f", deltaZ) else "N/A"))
-		print("[TerrainGen] ==================================================================================\n")
+		local xMeasStr = if measuredEdgeX
+			then string.format("%.2f", measuredEdgeX)
+			else string.format("NO HIT (scanned X %.1f..%.1f, Z=%.1f)", 1812.0, 1820.0, midZ)
+		local zMeasStr = if measuredEdgeZ
+			then string.format("%.2f", measuredEdgeZ)
+			else string.format("NO HIT (scanned Z %.1f..%.1f, X=%.1f)", 148.0, 156.0, midX)
+		print(string.format("[TerrainGen] %-6s | %14.2f | %42s | %14s",
+			"X", blockX0, xMeasStr, if deltaX then string.format("%+.2f", deltaX) else "N/A"))
+		print(string.format("[TerrainGen] %-6s | %14.2f | %42s | %14s",
+			"Z", blockZ0, zMeasStr, if deltaZ then string.format("%+.2f", deltaZ) else "N/A"))
+		print("[TerrainGen] ==============================================================================================\n")
 	end, debug.traceback)
 
 	-- Always clear scratch area back to Air
