@@ -41,9 +41,9 @@ local profiles: { [string]: LightingProfile } = {
 	["Dusk"] = {
 		ClockTime = 17.4, -- ~5:24 PM, sun low over west ridge, long amber shadows
 		Brightness = 1.6,
-		ExposureCompensation = -0.2,
-		Ambient = Color3.fromRGB(30, 34, 46), -- Cool navy fill in deep shadows
-		OutdoorAmbient = Color3.fromRGB(62, 68, 86), -- Soft blue-grey bounce from sky
+		ExposureCompensation = 0.1,
+		Ambient = Color3.fromRGB(46, 52, 68), -- Raised cool navy fill
+		OutdoorAmbient = Color3.fromRGB(80, 88, 108), -- Raised soft blue-grey bounce from sky
 		ColorShift_Top = Color3.fromRGB(255, 170, 110), -- Warm amber sunlight on top faces
 		EnvironmentDiffuseScale = 0.5,
 		EnvironmentSpecularScale = 0.5,
@@ -171,6 +171,14 @@ function LightingProfiles.ApplyProfile(name: string): boolean
 	print(string.format("[LightingProfiles] Applied lighting profile '%s'.", name))
 	return true
 end
+
+--[[
+	Public Apply alias (supports Studio Command Bar preview):
+		require(game.ReplicatedStorage.Shared.LightingProfiles).Apply("Dusk")
+	To restore default Menu lighting afterwards, run:
+		require(game.ReplicatedStorage.Shared.LightingProfiles).Apply("Menu")
+--]]
+LightingProfiles.Apply = LightingProfiles.ApplyProfile
 
 --[[
 	Restores the default Menu lighting profile and destroys any chapter lighting effects.

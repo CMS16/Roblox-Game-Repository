@@ -454,6 +454,81 @@ local function handleClearTestMapCommand(player: Player)
 end
 
 --[[
+	Pre-defined landmark places for the Studio-only /goto command.
+--]]
+type GotoPlaceInfo = {
+	x: number,
+	z: number,
+	name: string,
+}
+
+local GOTO_PLACES: { [string]: GotoPlaceInfo } = {
+	["halt"] = { x = -620, z = -420, name = "Blackpine Halt (-620, -420)" },
+	["village"] = { x = 0, z = 60, name = "Village Centre (0, 60)" },
+	["station"] = { x = 760, z = 40, name = "Station Plateau (760, 40)" },
+	["bridge"] = { x = -250, z = -110, name = "Road Bridge Crossing (-250, -110)" },
+	["crossing"] = { x = -520, z = -90, name = "Log Crossing Shallows (-520, -90)" },
+	["ridge"] = { x = -1300, z = -900, name = "NW Rail Ridge (-1300, -900)" },
+	["hamlet"] = { x = -1100, z = 700, name = "Hamlet Terrace (-1100, 700)" },
+}
+
+--[[
+	Handles the `/goto <place>` command logic.
+	Teleports player's character to 4 studs above the terrain/map surface at the named point.
+	If argument is omitted, prints the list of available places.
+--]]
+local function handleGotoCommand(player: Player, argStr: string?)
+	local trimmed = if argStr then string.lower(string.match(argStr, "^%s*(.-)%s*$") or "") else ""
+	if trimmed == "" then
+		print("[DebugCommands] /goto places: halt (-620,-420), village (0,60), station (760,40), bridge (-250,-110), crossing (-520,-90), ridge (-1300,-900), hamlet (-1100,700). Usage: /goto <place>")
+		return
+	end
+
+	local place = GOTO_PLACES[trimmed]
+	if not place then
+		warn(string.format("[DebugCommands] Unknown place '%s'. Valid places: halt, village, station, bridge, crossing, ridge, hamlet. Usage: /goto <place>", trimmed))
+		return
+	end
+
+	local char = player.Character
+	if not char then
+		warn(string.format("[DebugCommands] /goto failed for %s: character not found.", player.Name))
+		return
+	end
+
+	local rootPart = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not rootPart then
+		warn(string.format("[DebugCommands] /goto failed for %s: HumanoidRootPart not found.", player.Name))
+		return
+	end
+
+	-- Raycast down to find ground surface height
+	local Workspace = game:GetService("Workspace")
+	local rayOrigin = Vector3.new(place.x, 250, place.z)
+	local rayDir = Vector3.new(0, -300, 0)
+	local rayParams = RaycastParams.new()
+	rayParams.FilterType = Enum.RaycastFilterType.Include
+
+	local filterTargets: { Instance } = { Workspace.Terrain }
+	local activeMap = Workspace:FindFirstChild("ChapterMap")
+	if activeMap then
+		table.insert(filterTargets, activeMap)
+	end
+	rayParams.FilterDescendantsInstances = filterTargets
+	rayParams.IgnoreWater = false
+
+	local hit = Workspace:Raycast(rayOrigin, rayDir, rayParams)
+	local groundY = if hit then hit.Position.Y else 0
+
+	local targetPosition = Vector3.new(place.x, groundY + 4, place.z)
+	rootPart.CFrame = CFrame.new(targetPosition)
+
+	print(string.format("[DebugCommands] Teleported %s to %s -> (%.1f, %.1f, %.1f).",
+		player.Name, place.name, place.x, groundY + 4, place.z))
+end
+
+
+--[[
 	Initializes the Studio debug commands using TextChatService.TextChatCommand.
 	Outside Studio, this function exits immediately and registers nothing.
 --]]
@@ -599,6 +674,27 @@ function DebugCommands.Init(saveService: any)
 		handleClearTestMapCommand(player)
 	end)
 
+	-- 7. Create TextChatCommand for /goto
+	local gotoCommand = commandsFolder:FindFirstChild("GotoCommand") :: TextChatCommand?
+	if not gotoCommand then
+		gotoCommand = Instance.new("TextChatCommand")
+		gotoCommand.Name = "GotoCommand"
+		gotoCommand.PrimaryAlias = "/goto"
+		gotoCommand.Parent = commandsFolder
+	end
+
+	gotoCommand.Triggered:Connect(function(textSource: TextSource, rawText: string)
+		if not textSource then return end
+		local player = Players:GetPlayerByUserId(textSource.UserId)
+		if not player then return end
+		if not debounceCommand(player.UserId, "goto") then return end
+
+		local cleanText = string.gsub(rawText, "%s+", " ")
+		local _, argStr = string.match(cleanText, "^(%S+)%s*(.*)$")
+		handleGotoCommand(player, argStr)
+	end)
+
+
 	-- 7. Fallback listener via player.Chatted (ensures commands work in Studio even if LegacyChat is active)
 	local function hookPlayerChatted(player: Player)
 		player.Chatted:Connect(function(message: string)
@@ -626,6 +722,10 @@ function DebugCommands.Init(saveService: any)
 			elseif lowerClean == "/cleartestmap" then
 				if not debounceCommand(player.UserId, "cleartestmap") then return end
 				handleClearTestMapCommand(player)
+			elseif string.sub(lowerClean, 1, 6) == "/goto " or lowerClean == "/goto" then
+				if not debounceCommand(player.UserId, "goto") then return end
+				local argStr = string.sub(clean, 7)
+				handleGotoCommand(player, argStr)
 			end
 		end)
 	end
@@ -635,7 +735,7 @@ function DebugCommands.Init(saveService: any)
 	end
 	Players.PlayerAdded:Connect(hookPlayerChatted)
 
-	print("[DebugCommands] Studio debug commands registered successfully (/unlock, /resetsave, /finishchapter, /validatemap, /buildtestmap, /cleartestmap).")
+	print("[DebugCommands] Studio debug commands registered successfully (/unlock, /resetsave, /finishchapter, /validatemap, /buildtestmap, /cleartestmap, /goto).")
 end
 
 return DebugCommands

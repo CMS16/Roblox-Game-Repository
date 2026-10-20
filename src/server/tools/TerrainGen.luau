@@ -27,9 +27,50 @@ local TerrainConfig = {
 	},
 	chunkSize = 120, -- studs per chunk (30x30 voxels horizontally)
 	voxelResolution = 4, -- studs per voxel
-	waterLevel = -2,
-	riverBedNormal = -6,
-	riverBedLogCrossing = -3.8,
+	waterLevel = -2, -- water surface elevation in studs
+	riverBedNormal = -6, -- standard river bed elevation in studs
+	riverBedLogCrossing = -3.8, -- wadeable shallows bed elevation (depth 1.8 studs <= 2.0)
+
+	-- Open Forest Relief Parameters (Task 2)
+	relief = {
+		rollingHillsAmplitude = 18, -- studs (configurable range 12 to 25)
+		rollingHillsWavelength = 280, -- studs (configurable range 200 to 350)
+		knolls = {
+			{ name = "NorthKnoll", x = -350, z = -320, height = 16, radius = 90 },
+			{ name = "SouthKnoll", x = 300, z = 280, height = 20, radius = 110 },
+			{ name = "WestMeadowKnoll", x = -850, z = 150, height = 18, radius = 100 },
+			{ name = "EastRidgeKnoll", x = 550, z = -250, height = 22, radius = 95 },
+		},
+		gully = {
+			depth = 4.5,
+			width = 14,
+			waypoints = {
+				{ x = 250, z = -450 },
+				{ x = 200, z = -320 },
+				{ x = 160, z = -200 },
+				{ x = 100, z = -100 },
+			},
+		},
+	},
+
+	-- Muted Material Colors Palette (Task 3)
+	materialColors = {
+		LeafyGrass = Color3.fromRGB(86, 112, 84),
+		Grass = Color3.fromRGB(92, 116, 82),
+		Ground = Color3.fromRGB(104, 90, 74),
+		Mud = Color3.fromRGB(74, 62, 52),
+		Rock = Color3.fromRGB(98, 100, 104),
+		Slate = Color3.fromRGB(74, 78, 86),
+	},
+
+	-- Water Visual Properties (Task 3)
+	waterProperties = {
+		Color = Color3.fromRGB(58, 88, 110),
+		Transparency = 0.75,
+		Reflectance = 0.15,
+		WaveSize = 0.1,
+		WaveSpeed = 8,
+	},
 }
 
 TerrainGen.Config = TerrainConfig
@@ -58,7 +99,8 @@ local ROAD_CORRIDOR: { Waypoint } = {
 	{ x = -620, z = -420, y = 38 }, -- Blackpine Halt
 	{ x = -300, z = -420, y = 30 },
 	{ x = -250, z = -250, y = 16 },
-	{ x = -250, z = -110, y = 3 }, -- Road bridge crossing
+	{ x = -250, z = -125, y = 3 }, -- North bridge abutment
+	{ x = -250, z = -95, y = 3 }, -- South bridge abutment
 	{ x = -100, z = 0, y = 1 },
 	{ x = 0, z = 60, y = 0 }, -- Village centre
 }
@@ -71,12 +113,14 @@ local EAST_ROAD_CORRIDOR: { Waypoint } = {
 }
 
 local RIVER_POINTS: { { x: number, z: number } } = {
+	{ x = -1500, z = -70 },
 	{ x = -1400, z = -70 },
 	{ x = -520, z = -90 }, -- Log crossing
 	{ x = -250, z = -110 }, -- Road bridge crossing
 	{ x = 100, z = -100 },
 	{ x = 600, z = -150 },
 	{ x = 1400, z = -110 },
+	{ x = 1500, z = -110 },
 }
 
 -- Mathematical Utilities
@@ -113,25 +157,33 @@ local function distToSegment(
 end
 
 -- Distance and interpolated target Y from point P(x, z) to polyline
-local function distToPolyline(px: number, pz: number, waypoints: { Waypoint }): (number, number)
+local function distToPolyline(px: number, pz: number, waypoints: { any }): (number, number)
 	local minDist = math.huge
 	local bestTargetY = 0
 	for i = 1, #waypoints - 1 do
 		local a = waypoints[i]
 		local b = waypoints[i + 1]
-		local d, t = distToSegment(px, pz, a.x, a.z, b.x, b.z)
+		local ay = if a.y then a.y else (if a[3] then a[3] else 0)
+		local by = if b.y then b.y else (if b[3] then b[3] else 0)
+		local ax = if a.x then a.x else a[1]
+		local az = if a.z then a.z else a[2]
+		local bx = if b.x then b.x else b[1]
+		local bz = if b.z then b.z else b[2]
+		local d, t = distToSegment(px, pz, ax, az, bx, bz)
 		if d < minDist then
 			minDist = d
-			bestTargetY = a.y + t * (b.y - a.y)
+			bestTargetY = ay + t * (by - ay)
 		end
 	end
 	return minDist, bestTargetY
 end
 
--- Deterministic 2D natural undulation noise
-local function naturalNoise(x: number, z: number): number
-	local n1 = math.noise(x * 0.005 + 2026.1019, z * 0.005, 12.34) * 4.5
-	local n2 = math.noise(x * 0.015, z * 0.015 + 56.78, 90.12) * 1.5
+-- Deterministic rolling hills relief noise (wavelength 200-350 studs, amplitude 12-25 studs)
+local function getRollingHillsNoise(x: number, z: number): number
+	local freq = 1 / TerrainConfig.relief.rollingHillsWavelength
+	local amp = TerrainConfig.relief.rollingHillsAmplitude
+	local n1 = math.noise(x * freq + 2026.1019, z * freq, 12.34) * (amp * 0.67)
+	local n2 = math.noise(x * (freq * 1.6) + 78.9, z * (freq * 1.6) + 45.6, 90.12) * (amp * 0.33)
 	return n1 + n2
 end
 
@@ -145,8 +197,65 @@ local function getHeight(x: number, z: number): number
 	local skirtT = math.max(dx, dz)
 	local skirtHeight = 220 * (skirtT ^ 2.2)
 
-	local noise = naturalNoise(x, z)
-	local baseY = noise * (1 - math.min(1, skirtT)) + skirtHeight
+	-- Rolling hills relief (fades out at skirts)
+	local relief = getRollingHillsNoise(x, z)
+	relief *= (1 - math.min(1, skirtT))
+
+	-- Scale relief to 0 on flat zones (Village plateau, Halt terrace, Station plateau)
+	local vDist = math.sqrt(x ^ 2 + (z - 60) ^ 2)
+	local vMask = smoothstep(180, 300, vDist)
+
+	local hx = math.max(0, math.abs(x - (-620)) - 45)
+	local hz = math.max(0, math.abs(z - (-420)) - 25)
+	local hMask = smoothstep(10, 50, math.sqrt(hx ^ 2 + hz ^ 2))
+
+	local sx = math.max(0, math.abs(x - 760) - 70)
+	local sz = math.max(0, math.abs(z - 40) - 70)
+	local sMask = smoothstep(15, 60, math.sqrt(sx ^ 2 + sz ^ 2))
+
+	local flatMask = math.min(vMask, hMask, sMask)
+	relief *= flatMask
+
+	-- Scale relief to 0 along corridors so slope limits strictly hold
+	local railDist, _ = distToPolyline(x, z, RAIL_CORRIDOR)
+	local trailDist, _ = distToPolyline(x, z, TRAIL_CORRIDOR)
+	local roadDist, _ = distToPolyline(x, z, ROAD_CORRIDOR)
+	local erDist, _ = distToPolyline(x, z, EAST_ROAD_CORRIDOR)
+
+	local corridorMask = math.min(
+		smoothstep(7, 35, railDist),
+		smoothstep(2.5, 18, trailDist),
+		smoothstep(7, 35, roadDist),
+		smoothstep(7, 35, erDist)
+	)
+	relief *= corridorMask
+
+	-- Fade relief near river channel so river banks stay strictly controlled
+	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
+	local riverBankFade = smoothstep(14, 45, riverDist)
+	relief *= riverBankFade
+
+	-- Valley floor along river is maintained at >= 1.5 studs so water never overflows into low terrain
+	local baseY = math.max(1.5, 1.5 + relief) * (1 - riverBankFade) + (relief * riverBankFade) + skirtHeight
+	baseY = math.max(baseY, 1.5 * (1 - riverBankFade))
+
+	-- Knolls (isolated rounded hills in open valley)
+	for _, k in ipairs(TerrainConfig.relief.knolls) do
+		local kd = math.sqrt((x - k.x) ^ 2 + (z - k.z) ^ 2)
+		if kd < k.radius then
+			local kw = (1 - smoothstep(0, k.radius, kd)) ^ 2
+			baseY += k.height * kw * corridorMask
+		end
+	end
+
+	-- Shallow Gully System draining from north woods into river at (100, -100)
+	local gullyDist, _ = distToPolyline(x, z, TerrainConfig.relief.gully.waypoints)
+	if gullyDist < TerrainConfig.relief.gully.width + 4 then
+		local gw = 1 - smoothstep(TerrainConfig.relief.gully.width * 0.3, TerrainConfig.relief.gully.width + 4, gullyDist)
+		local distToMouth = math.sqrt((x - 100) ^ 2 + (z - (-100)) ^ 2)
+		local mouthFade = smoothstep(10, 60, distToMouth)
+		baseY -= TerrainConfig.relief.gully.depth * gw * mouthFade
+	end
 
 	-- 2. Ridges
 	-- North Ridge: around Z = -900, rises to +120
@@ -179,15 +288,12 @@ local function getHeight(x: number, z: number): number
 
 	-- 3. Terraces / Plateaus
 	-- Village Plateau: center (0, 60), flat at Y=0, radius 220, blend 120
-	local vDist = math.sqrt(x ^ 2 + (z - 60) ^ 2)
 	if vDist < 340 then
 		local vW = 1 - smoothstep(220, 340, vDist)
 		baseY = lerp(baseY, 0, vW)
 	end
 
 	-- Blackpine Halt Terrace: center (-620, -420), 90x50 at Y=38, blend 40
-	local hx = math.max(0, math.abs(x - (-620)) - 45)
-	local hz = math.max(0, math.abs(z - (-420)) - 25)
 	local hDist = math.sqrt(hx ^ 2 + hz ^ 2)
 	if hDist < 40 then
 		local hW = 1 - smoothstep(0, 40, hDist)
@@ -195,33 +301,14 @@ local function getHeight(x: number, z: number): number
 	end
 
 	-- Station Plateau: center (760, 40), 140x140 at Y=55, blend 40
-	local sx = math.max(0, math.abs(x - 760) - 70)
-	local sz = math.max(0, math.abs(z - 40) - 70)
 	local sDist = math.sqrt(sx ^ 2 + sz ^ 2)
 	if sDist < 40 then
 		local sW = 1 - smoothstep(0, 40, sDist)
 		baseY = lerp(baseY, 55, sW)
 	end
 
-	-- South Fields: center (0, 400), rolling meadow at Y=5, radius 200, blend 100
-	local sfDist = math.sqrt(x ^ 2 + (z - 400) ^ 2)
-	if sfDist < 300 then
-		local sfW = 1 - smoothstep(200, 300, sfDist)
-		baseY = lerp(baseY, 5, sfW)
-	end
-
-	-- 4. River Channel (carved down before corridor blending so crossings grade cleanly)
-	local riverDist = math.huge
-	for i = 1, #RIVER_POINTS - 1 do
-		local a = RIVER_POINTS[i]
-		local b = RIVER_POINTS[i + 1]
-		local d, _ = distToSegment(x, z, a.x, a.z, b.x, b.z)
-		if d < riverDist then
-			riverDist = d
-		end
-	end
-
-	if riverDist < 24 then
+	-- 4. River Channel (carved down to bed; continuous from west to east)
+	if riverDist < 22 then
 		-- Log crossing shallows: near (-520, -90) across X in [-535, -505]
 		local crossingDist = math.sqrt((x - (-520)) ^ 2 + (z - (-90)) ^ 2)
 		local bedY: number
@@ -233,41 +320,41 @@ local function getHeight(x: number, z: number): number
 			bedY = TerrainConfig.riverBedNormal -- -6.0
 		end
 
-		if riverDist <= 12 then
+		if riverDist <= 11 then
 			baseY = bedY
 		else
-			local bankW = smoothstep(12, 22, riverDist)
+			local bankW = smoothstep(11, 18, riverDist)
 			baseY = lerp(bedY, baseY, bankW)
 		end
 	end
 
 	-- 5. Corridors (blend terrain smoothly toward corridor elevation)
 	-- Rail Corridor: width 14 (half-width 7), blend margin 11
-	local railDist, railY = distToPolyline(x, z, RAIL_CORRIDOR)
 	if railDist < 18 then
 		local w = 1 - smoothstep(7, 18, railDist)
-		baseY = lerp(baseY, railY, w)
+		baseY = lerp(baseY, distToPolyline(x, z, RAIL_CORRIDOR)[2], w)
 	end
 
 	-- Road Corridor: width 14 (half-width 7), blend margin 11
-	local roadDist, roadY = distToPolyline(x, z, ROAD_CORRIDOR)
+	-- Note: road bridge span crosses above river between Z = -125 and Z = -95
 	if roadDist < 18 then
-		local w = 1 - smoothstep(7, 18, roadDist)
-		baseY = lerp(baseY, roadY, w)
+		local isBridgeSpan = math.abs(x - (-250)) <= 10 and z >= -125 and z <= -95
+		if not isBridgeSpan then
+			local w = 1 - smoothstep(7, 18, roadDist)
+			baseY = lerp(baseY, distToPolyline(x, z, ROAD_CORRIDOR)[2], w)
+		end
 	end
 
 	-- East Road Corridor: width 14 (half-width 7), blend margin 11
-	local erDist, erY = distToPolyline(x, z, EAST_ROAD_CORRIDOR)
 	if erDist < 18 then
 		local w = 1 - smoothstep(7, 18, erDist)
-		baseY = lerp(baseY, erY, w)
+		baseY = lerp(baseY, distToPolyline(x, z, EAST_ROAD_CORRIDOR)[2], w)
 	end
 
 	-- Trail Corridor: width 5 (half-width 2.5), blend margin 5.5
-	local trailDist, trailY = distToPolyline(x, z, TRAIL_CORRIDOR)
 	if trailDist < 8 then
 		local w = 1 - smoothstep(2.5, 8, trailDist)
-		baseY = lerp(baseY, trailY, w)
+		baseY = lerp(baseY, distToPolyline(x, z, TRAIL_CORRIDOR)[2], w)
 	end
 
 	return baseY
@@ -285,24 +372,22 @@ local function getMaterial(x: number, z: number, h: number): Enum.Material
 	local slopeGrad = math.sqrt(dhdx * dhdx + dhdz * dhdz)
 	local slopeDeg = math.deg(math.atan(slopeGrad))
 
+	-- Task 3: Rock outcrops on slopes over 30 degrees, Slate on steep cliffs > 50 degrees
 	if slopeDeg > 50 then
 		return Enum.Material.Slate
-	elseif slopeDeg > 35 then
+	elseif slopeDeg > 30 then
 		return Enum.Material.Rock
 	end
 
-	-- River bed and muddy banks (unless on elevated road bridge crossing)
-	local riverDist = math.huge
-	for i = 1, #RIVER_POINTS - 1 do
-		local a = RIVER_POINTS[i]
-		local b = RIVER_POINTS[i + 1]
-		local d, _ = distToSegment(x, z, a.x, a.z, b.x, b.z)
-		if d < riverDist then
-			riverDist = d
-		end
+	-- River bed and muddy banks
+	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
+	if riverDist <= 18 and h < 0.5 then
+		return Enum.Material.Mud
 	end
 
-	if riverDist <= 18 and h < 0.5 then
+	-- Shallow gully channel bed (Mud and trodden soil)
+	local gullyDist, _ = distToPolyline(x, z, TerrainConfig.relief.gully.waypoints)
+	if gullyDist <= 6 then
 		return Enum.Material.Mud
 	end
 
@@ -345,6 +430,14 @@ local function getMaterial(x: number, z: number, h: number): Enum.Material
 		return Enum.Material.Ground
 	end
 
+	-- Task 3: Subtle ground variation in open forest (patches of Ground and Mud)
+	local patchNoise = math.noise(x * 0.03 + 100, z * 0.03 + 200, 45.67)
+	if patchNoise > 0.45 then
+		return Enum.Material.Ground
+	elseif patchNoise < -0.52 then
+		return Enum.Material.Mud
+	end
+
 	-- Default forest ground cover
 	return Enum.Material.LeafyGrass
 end
@@ -369,9 +462,32 @@ local function clearBounds()
 end
 
 --[[
+	Applies the muted material colour palette and water visual properties to Workspace.Terrain.
+--]]
+local function applyTerrainStyling()
+	local terrain = Workspace.Terrain
+	local colors = TerrainConfig.materialColors
+	terrain:SetMaterialColor(Enum.Material.LeafyGrass, colors.LeafyGrass)
+	terrain:SetMaterialColor(Enum.Material.Grass, colors.Grass)
+	terrain:SetMaterialColor(Enum.Material.Ground, colors.Ground)
+	terrain:SetMaterialColor(Enum.Material.Mud, colors.Mud)
+	terrain:SetMaterialColor(Enum.Material.Rock, colors.Rock)
+	terrain:SetMaterialColor(Enum.Material.Slate, colors.Slate)
+
+	local water = TerrainConfig.waterProperties
+	terrain.WaterColor = water.Color
+	terrain.WaterTransparency = water.Transparency
+	terrain.WaterReflectance = water.Reflectance
+	terrain.WaterWaveSize = water.WaveSize
+	terrain.WaterWaveSpeed = water.WaveSpeed
+
+	print("[TerrainGen] Applied muted terrain material colours and water properties.")
+end
+
+--[[
 	Samples the physical terrain surface via raycasting, falling back to analytical height.
 --]]
-local function sampleSurfaceHeight(x: number, z: number, ignoreWater: boolean): number
+local function sampleSurfaceHeight(x: number, z: number, ignoreWater: boolean): (number, Enum.Material?)
 	local rayOrigin = Vector3.new(x, 230, z)
 	local rayDir = Vector3.new(0, -280, 0)
 	local rayParams = RaycastParams.new()
@@ -381,21 +497,105 @@ local function sampleSurfaceHeight(x: number, z: number, ignoreWater: boolean): 
 
 	local hit = Workspace:Raycast(rayOrigin, rayDir, rayParams)
 	if hit then
-		return hit.Position.Y
+		return hit.Position.Y, hit.Material
 	end
-	return getHeight(x, z)
+	return getHeight(x, z), nil
+end
+
+--[[
+	Task 1: Verification pass for river continuity, width measurements, and wadeable log crossing.
+--]]
+local function verifyRiver(): (number, number)
+	print("[TerrainGen] Running river verification pass...")
+	local totalSamples = 0
+	local gapCount = 0
+	local widthWarnCount = 0
+
+	-- Sample centerline every 20 studs along entire polyline
+	local samples: { { x: number, z: number, nx: number, nz: number } } = {}
+	for i = 1, #RIVER_POINTS - 1 do
+		local a = RIVER_POINTS[i]
+		local b = RIVER_POINTS[i + 1]
+		local segLen = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+		local steps = math.max(1, math.ceil(segLen / 20))
+		for s = 0, steps - 1 do
+			local t = s / steps
+			local sx = a.x + t * (b.x - a.x)
+			local sz = a.z + t * (b.z - a.z)
+			local tx = (b.x - a.x) / segLen
+			local tz = (b.z - a.z) / segLen
+			table.insert(samples, { x = sx, z = sz, nx = -tz, nz = tx })
+		end
+	end
+	local lastPt = RIVER_POINTS[#RIVER_POINTS]
+	table.insert(samples, { x = lastPt.x, z = lastPt.z, nx = 0, nz = 1 })
+
+	for _, s in ipairs(samples) do
+		totalSamples += 1
+		local h, mat = sampleSurfaceHeight(s.x, s.z, false)
+		if mat ~= Enum.Material.Water and h >= TerrainConfig.waterLevel then
+			gapCount += 1
+			warn(string.format("[TerrainGen] River gap at (%.1f, %.1f): no water detected (height=%.2f, mat=%s)",
+				s.x, s.z, h, if mat then mat.Name else "nil"))
+		end
+
+		-- Measure river width along normal vector across channel
+		local wPos = 0
+		while wPos < 35 do
+			local _, stepMat = sampleSurfaceHeight(s.x + (wPos + 1) * s.nx, s.z + (wPos + 1) * s.nz, false)
+			if stepMat == Enum.Material.Water then
+				wPos += 1
+			else
+				break
+			end
+		end
+
+		local wNeg = 0
+		while wNeg < 35 do
+			local _, stepMat = sampleSurfaceHeight(s.x - (wNeg + 1) * s.nx, s.z - (wNeg + 1) * s.nz, false)
+			if stepMat == Enum.Material.Water then
+				wNeg += 1
+			else
+				break
+			end
+		end
+
+		local width = wPos + wNeg
+		if math.abs(s.x) < 1470 then
+			if width < 18 or width > 32 then
+				widthWarnCount += 1
+				warn(string.format("[TerrainGen] River width abnormal at (%.1f, %.1f): %.1f studs (expected 18 to 32)",
+					s.x, s.z, width))
+			end
+		end
+	end
+
+	-- Log crossing wade depth check
+	local waterY, _ = sampleSurfaceHeight(-520, -90, false)
+	local bedY, _ = sampleSurfaceHeight(-520, -90, true)
+	local wadeDepth = waterY - bedY
+	if wadeDepth <= 2.0 and wadeDepth >= 0 then
+		print(string.format("[TerrainGen] [PASS] Log Crossing (-520, -90): Water Y=%.2f, Bed Y=%.2f, Wade Depth=%.2f studs (wadeable <= 2.0)",
+			waterY, bedY, wadeDepth))
+	else
+		warn(string.format("[TerrainGen] [WARN] Log Crossing wade depth violation: Water Y=%.2f, Bed Y=%.2f, Depth=%.2f studs (expected <= 2.0)",
+			waterY, bedY, wadeDepth))
+	end
+
+	print(string.format("[TerrainGen] River verified: %d samples, %d gaps", totalSamples, gapCount))
+	return gapCount, widthWarnCount
 end
 
 --[[
 	Runs the verification pass over corridors, river crossing depth, and key landmarks.
 --]]
 local function runVerificationPass(): (number, number)
-	print("[TerrainGen] Running verification pass...")
+	print("[TerrainGen] Running full verification pass...")
 	local passedChecks = 0
 	local warningsCount = 0
 
 	-- 1. Key Heights Verification
-	local haltY = sampleSurfaceHeight(-620, -420, true)
+	local haltY, _ = sampleSurfaceHeight(-620, -420, true)
 	if math.abs(haltY - 38) <= 1.5 then
 		passedChecks += 1
 		print(string.format("[TerrainGen] [PASS] Blackpine Halt (-620, -420): Y=%.2f (target 38)", haltY))
@@ -404,7 +604,7 @@ local function runVerificationPass(): (number, number)
 		warn(string.format("[TerrainGen] [WARN] Blackpine Halt height mismatch: Y=%.2f (target 38)", haltY))
 	end
 
-	local villageY = sampleSurfaceHeight(0, 60, true)
+	local villageY, _ = sampleSurfaceHeight(0, 60, true)
 	if math.abs(villageY - 0) <= 1.5 then
 		passedChecks += 1
 		print(string.format("[TerrainGen] [PASS] Village Centre (0, 60): Y=%.2f (target 0)", villageY))
@@ -413,7 +613,7 @@ local function runVerificationPass(): (number, number)
 		warn(string.format("[TerrainGen] [WARN] Village Centre height mismatch: Y=%.2f (target 0)", villageY))
 	end
 
-	local stationY = sampleSurfaceHeight(760, 40, true)
+	local stationY, _ = sampleSurfaceHeight(760, 40, true)
 	if math.abs(stationY - 55) <= 1.5 then
 		passedChecks += 1
 		print(string.format("[TerrainGen] [PASS] Station Plateau (760, 40): Y=%.2f (target 55)", stationY))
@@ -422,15 +622,15 @@ local function runVerificationPass(): (number, number)
 		warn(string.format("[TerrainGen] [WARN] Station Plateau height mismatch: Y=%.2f (target 55)", stationY))
 	end
 
-	-- 2. River Log Crossing Wadeability Verification
-	local bedY = sampleSurfaceHeight(-520, -90, true)
-	local waterDepth = TerrainConfig.waterLevel - bedY
-	if waterDepth <= 2.0 and waterDepth >= 0 then
+	-- 2. River Verification (Task 1)
+	local riverGaps, riverWidthWarns = verifyRiver()
+	if riverGaps == 0 then
 		passedChecks += 1
-		print(string.format("[TerrainGen] [PASS] Log Crossing (-520, -90): Bed Y=%.2f, Water Depth=%.2f studs (wadeable <= 2.0)", bedY, waterDepth))
 	else
-		warningsCount += 1
-		warn(string.format("[TerrainGen] [WARN] Log Crossing water depth not wadeable: Bed Y=%.2f, Depth=%.2f studs (expected <= 2.0)", bedY, waterDepth))
+		warningsCount += riverGaps
+	end
+	if riverWidthWarns > 0 then
+		warningsCount += riverWidthWarns
 	end
 
 	-- 3. Corridor Slope Gradients Verification (sampled every 20 studs)
@@ -463,8 +663,18 @@ local function runVerificationPass(): (number, number)
 		for i = 1, #samples - 1 do
 			local p1 = samples[i]
 			local p2 = samples[i + 1]
-			local h1 = sampleSurfaceHeight(p1.x, p1.z, false)
-			local h2 = sampleSurfaceHeight(p2.x, p2.z, false)
+
+			-- Road bridge deck crossing over river channel is at elevation Y = 3
+			local function getCorridorSampleY(p: { x: number, z: number }): number
+				if c.name == "Road" and math.abs(p.x - (-250)) <= 8 and p.z >= -125 and p.z <= -95 then
+					return 3.0 -- road bridge deck
+				end
+				local h, _ = sampleSurfaceHeight(p.x, p.z, false)
+				return h
+			end
+
+			local h1 = getCorridorSampleY(p1)
+			local h2 = getCorridorSampleY(p2)
 			local dist = math.sqrt((p2.x - p1.x) ^ 2 + (p2.z - p1.z) ^ 2)
 			if dist > 0 then
 				local slopeDeg = math.deg(math.atan2(math.abs(h2 - h1), dist))
@@ -506,7 +716,10 @@ function TerrainGen.Generate()
 	-- 3. Clear Bounding Volume
 	clearBounds()
 
-	-- 4. Chunked Voxel Generation
+	-- 4. Apply Muted Material Colors and Water Properties
+	applyTerrainStyling()
+
+	-- 5. Chunked Voxel Generation
 	local terrain = Workspace.Terrain
 	local chunkSize = TerrainConfig.chunkSize
 	local voxelRes = TerrainConfig.voxelResolution
@@ -533,6 +746,12 @@ function TerrainGen.Generate()
 			chunkIndex += 1
 			local chunkZ0 = minZ + cz * chunkSize
 			local chunkZ1 = chunkZ0 + chunkSize
+
+			-- Check if chunk intersects river footprint (center within 28 studs of river polyline)
+			local chunkMidX = (chunkX0 + chunkX1) * 0.5
+			local chunkMidZ = (chunkZ0 + chunkZ1) * 0.5
+			local chunkRiverDist, _ = distToPolyline(chunkMidX, chunkMidZ, RIVER_POINTS)
+			local isRiverChunk = (chunkRiverDist <= (chunkSize * 0.75 + 24))
 
 			-- Pre-evaluate column heights and materials across the 30x30 chunk grid
 			local sizeX = chunkSize / voxelRes
@@ -561,9 +780,9 @@ function TerrainGen.Generate()
 				end
 			end
 
-			-- Dynamic vertical slice clamped to 4-stud grid for efficiency
+			-- Dynamic vertical slice: if chunk intersects river, ensure range includes water surface level (Y = -2)
 			local chunkY0 = minY -- -40 (ensures solid ground all the way to base)
-			local effectiveMaxH = math.max(chunkMaxH, TerrainConfig.waterLevel)
+			local effectiveMaxH = if isRiverChunk then math.max(chunkMaxH, TerrainConfig.waterLevel + 4) else chunkMaxH
 			local chunkY1 = math.min(TerrainConfig.bounds.maxY, math.ceil((effectiveMaxH + 4) / voxelRes) * voxelRes)
 			chunkY1 = math.max(minY + voxelRes, chunkY1)
 
@@ -604,28 +823,19 @@ function TerrainGen.Generate()
 						elseif botY < h and h < topY then
 							-- Terrain surface boundary
 							local occ = math.clamp((h - botY) / voxelRes, 0.05, 1.0)
-							if h >= TerrainConfig.waterLevel then
-								matZ[iz] = mat
-								occZ[iz] = occ
-							else
-								matZ[iz] = if occ >= 0.5 then mat else Enum.Material.Water
-								occZ[iz] = 1.0
-							end
+							matZ[iz] = mat
+							occZ[iz] = occ
 						else
 							-- Above terrain surface
-							if h < TerrainConfig.waterLevel then
+							if h < TerrainConfig.waterLevel and botY < TerrainConfig.waterLevel then
 								if topY <= TerrainConfig.waterLevel then
 									-- Fully submerged water
 									matZ[iz] = Enum.Material.Water
 									occZ[iz] = 1.0
-								elseif botY < TerrainConfig.waterLevel then
+								else
 									-- Water surface boundary at Y = -2
 									matZ[iz] = Enum.Material.Water
 									occZ[iz] = math.clamp((TerrainConfig.waterLevel - botY) / voxelRes, 0.05, 1.0)
-								else
-									-- Air
-									matZ[iz] = Enum.Material.Air
-									occZ[iz] = 0.0
 								end
 							else
 								-- Air
@@ -653,7 +863,7 @@ function TerrainGen.Generate()
 		end
 	end
 
-	-- 5. Complete Undo Recording
+	-- 6. Complete Undo Recording
 	if recording then
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
 	end
@@ -661,7 +871,7 @@ function TerrainGen.Generate()
 	local elapsed = os.clock() - startTime
 	print(string.format("[TerrainGen] Done: %d voxels written in %.1fs.", totalVoxelsWritten, elapsed))
 
-	-- 6. Verification Pass
+	-- 7. Verification Pass
 	local passed, warnings = runVerificationPass()
 	if warnings == 0 then
 		print(string.format("[TerrainGen] Verification complete: %d checks passed, 0 warnings. Corridor slopes all within limits. Key heights verified.", passed))
@@ -671,4 +881,3 @@ function TerrainGen.Generate()
 end
 
 return TerrainGen
-

@@ -300,9 +300,17 @@ local function validateMap(model: Instance, config: ChapterConfig): ({ string },
 			#unanchoredPartsOutsideMarkers, #samplePaths, table.concat(samplePaths, "; ")))
 	end
 
-	-- 4. Floor warning
+	-- 4. Floor warning (check model parts or Workspace.Terrain)
 	if not floorPartFound then
-		table.insert(warnings, "The map has no BasePart floor-like part at all (expected a collidable BasePart named *Floor* or a large horizontal platform).")
+		local terrainParams = RaycastParams.new()
+		terrainParams.FilterType = Enum.RaycastFilterType.Include
+		terrainParams.FilterDescendantsInstances = { Workspace.Terrain }
+		terrainParams.IgnoreWater = true
+		local terrainHit = Workspace:Raycast(Vector3.new(0, 250, 0), Vector3.new(0, -300, 0), terrainParams)
+
+		if not terrainHit then
+			table.insert(warnings, "The map has no BasePart floor-like part at all (expected a collidable BasePart named *Floor*, a large horizontal platform, or Workspace.Terrain).")
+		end
 	end
 
 	-- 5. Part count warning (mobile performance risk)
@@ -410,22 +418,47 @@ local function createPlaceholderMap(chapterId: number): Model
 	local mapModel = Instance.new("Model")
 	mapModel.Name = "ChapterMap"
 
-	-- 1. Baseplate platform (Single solid opaque floor part, no coplanar overlaps)
-	local floor = Instance.new("Part")
-	floor.Name = "ChapterFloor"
-	floor.Size = Vector3.new(300, 4, 300)
-	floor.Position = Vector3.new(0, -2, 70)
-	floor.Anchored = true
-	floor.CanCollide = true
-	floor.Material = Enum.Material.Concrete
-	floor.Color = Color3.fromRGB(42, 45, 44)
-	floor.Parent = mapModel
+	-- Raycast down at spawn location (0, 0) to detect whether Workspace.Terrain is present
+	local terrainRayParams = RaycastParams.new()
+	terrainRayParams.FilterType = Enum.RaycastFilterType.Include
+	terrainRayParams.FilterDescendantsInstances = { Workspace.Terrain }
+	terrainRayParams.IgnoreWater = true
 
-	-- 2. Initial Player Spawn Location (positioned cleanly above floor to prevent z-fighting)
+	local spawnTerrainHit = Workspace:Raycast(Vector3.new(0, 250, 0), Vector3.new(0, -300, 0), terrainRayParams)
+	local useTerrain = (spawnTerrainHit ~= nil)
+
+	local function getGroundY(x: number, z: number, fallbackY: number): number
+		if not useTerrain then
+			return fallbackY
+		end
+		local hit = Workspace:Raycast(Vector3.new(x, 250, z), Vector3.new(0, -300, 0), terrainRayParams)
+		if hit then
+			return hit.Position.Y
+		end
+		return fallbackY
+	end
+
+	-- 1. Baseplate platform (built ONLY if no terrain exists at spawn)
+	if not useTerrain then
+		local floor = Instance.new("Part")
+		floor.Name = "ChapterFloor"
+		floor.Size = Vector3.new(300, 4, 300)
+		floor.Position = Vector3.new(0, -2, 70)
+		floor.Anchored = true
+		floor.CanCollide = true
+		floor.Material = Enum.Material.Concrete
+		floor.Color = Color3.fromRGB(42, 45, 44)
+		floor.Parent = mapModel
+	else
+		print("[MapManager] Terrain detected at spawn: placing placeholder markers directly on terrain surface (omitting ChapterFloor).")
+	end
+
+	-- 2. Initial Player Spawn Location (positioned cleanly on ground surface)
+	local spawnY = getGroundY(0, 0, 0)
 	local spawn = Instance.new("SpawnLocation")
 	spawn.Name = "SpawnLocation"
 	spawn.Size = Vector3.new(12, 1, 12)
-	spawn.Position = Vector3.new(0, 0.5, 0)
+	spawn.Position = Vector3.new(0, spawnY + 0.5, 0)
 	spawn.Anchored = true
 	spawn.CanCollide = true
 	spawn.Duration = 0
@@ -439,10 +472,11 @@ local function createPlaceholderMap(chapterId: number): Model
 	spawnDecal.Parent = spawn
 
 	-- 3. GoTo Objective Target (Region Part)
+	local gotoY = getGroundY(0, 45, 0)
 	local gotoPart = Instance.new("Part")
 	gotoPart.Name = "Objective_GoTo_Part"
 	gotoPart.Size = Vector3.new(16, 8, 16)
-	gotoPart.Position = Vector3.new(0, 4, 45)
+	gotoPart.Position = Vector3.new(0, gotoY + 4, 45)
 	gotoPart.Anchored = true
 	gotoPart.CanCollide = false
 	gotoPart.Transparency = 0.65
@@ -466,20 +500,22 @@ local function createPlaceholderMap(chapterId: number): Model
 	gotoText.Parent = gotoLabel
 
 	-- 4. Checkpoint Part (near terminal)
+	local cpY = getGroundY(0, 80, 0)
 	local checkpointTerminal = Instance.new("Part")
 	checkpointTerminal.Name = "Checkpoint_Terminal_Part"
 	checkpointTerminal.Size = Vector3.new(8, 1, 8)
-	checkpointTerminal.Position = Vector3.new(0, 0.5, 80)
+	checkpointTerminal.Position = Vector3.new(0, cpY + 0.5, 80)
 	checkpointTerminal.Anchored = true
 	checkpointTerminal.CanCollide = false
 	checkpointTerminal.Transparency = 1
 	checkpointTerminal.Parent = mapModel
 
 	-- 5. Interact Objective Target (Terminal with ProximityPrompt)
+	local interactY = getGroundY(0, 90, 0)
 	local interactPart = Instance.new("Part")
 	interactPart.Name = "Objective_Interact_Part"
 	interactPart.Size = Vector3.new(4, 6, 2)
-	interactPart.Position = Vector3.new(0, 3, 90)
+	interactPart.Position = Vector3.new(0, interactY + 3, 90)
 	interactPart.Anchored = true
 	interactPart.CanCollide = true
 	interactPart.Color = Color3.fromRGB(130, 135, 140) -- Lighter grey for visibility
@@ -490,7 +526,7 @@ local function createPlaceholderMap(chapterId: number): Model
 	local accentStrip = Instance.new("Part")
 	accentStrip.Name = "TerminalAccent"
 	accentStrip.Size = Vector3.new(3.8, 0.4, 0.2)
-	accentStrip.Position = Vector3.new(0, 5.5, 89.05)
+	accentStrip.Position = Vector3.new(0, interactY + 5.5, 89.05)
 	accentStrip.Anchored = true
 	accentStrip.CanCollide = false
 	accentStrip.Material = Enum.Material.Neon
@@ -515,10 +551,11 @@ local function createPlaceholderMap(chapterId: number): Model
 	prompt.Parent = interactPart
 
 	-- 6. End Trigger Target (Extraction Region Part)
+	local endY = getGroundY(0, 140, 0)
 	local endPart = Instance.new("Part")
 	endPart.Name = "Objective_End_Part"
 	endPart.Size = Vector3.new(20, 8, 20)
-	endPart.Position = Vector3.new(0, 4, 140)
+	endPart.Position = Vector3.new(0, endY + 4, 140)
 	endPart.Anchored = true
 	endPart.CanCollide = false
 	endPart.Transparency = 0.65
