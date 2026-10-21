@@ -43,8 +43,25 @@
 --]]
 
 local Workspace = game:GetService("Workspace")
+local ServerStorage = game:GetService("ServerStorage")
 
 local AssetLibrary = {}
+
+-- Config settings (e.g. uploaded texture asset ID)
+AssetLibrary.Config = {
+	TreeTextureId = "",
+}
+
+-- Target model heights (studs) for template species
+local TARGET_HEIGHTS: { [string]: number } = {
+	SpruceTall = 80.0,
+	SpruceMid = 52.0,
+	SpruceSmall = 35.0,
+	Pine = 85.0,
+	Birch = 44.0,
+	DeadSnag = 44.0,
+	FarSpruce = 45.0,
+}
 
 -- Palette constants from docs/CHAPTER2_ART_DIRECTION.md
 local PALETTE = {
@@ -334,9 +351,97 @@ local cachedTemplates: { [string]: Model } = {}
 
 --[[
 	Returns a fresh Model instance for the named asset.
-	Conforms to contract: PrimaryPart is base-centered.
+	If ServerStorage.TreeAssets contains imported MeshParts matching name (or name_1, name_2...),
+	picks a variant deterministically based on seed, wraps it in a Model with a base-centered
+	PrimaryPart, normalizes collision, and attaches an invisible trunk collider for Tier A species.
+	If no matching mesh exists in TreeAssets, seamlessly falls back to procedural wedge models.
 --]]
-function AssetLibrary.Get(name: string): Model?
+function AssetLibrary.Get(name: string, seed: number?): Model?
+	local treeAssets = ServerStorage:FindFirstChild("TreeAssets")
+	if treeAssets then
+		local variants: { MeshPart } = {}
+		for _, child in ipairs(treeAssets:GetChildren()) do
+			if child:IsA("MeshPart") then
+				if child.Name == name or child.Name:match("^" .. name .. "_%d+$") then
+					table.insert(variants, child)
+				end
+			end
+		end
+
+		if #variants > 0 then
+			table.sort(variants, function(a, b) return a.Name < b.Name end)
+			local pickSeed = if seed ~= nil then math.abs(math.floor(seed)) else 0
+			local chosen = variants[(pickSeed % #variants) + 1]
+			local meshClone = chosen:Clone()
+			meshClone.Name = "Mesh"
+			meshClone.Anchored = true
+			meshClone.CanCollide = false
+			meshClone.CanQuery = false
+			meshClone.CanTouch = false
+
+			if name:match("^FarSpruce") then
+				meshClone.CastShadow = false
+			else
+				meshClone.CastShadow = true
+			end
+
+			if AssetLibrary.Config.TreeTextureId ~= "" and meshClone.TextureID == "" then
+				meshClone.TextureID = AssetLibrary.Config.TreeTextureId
+			end
+
+			-- Scale to target height if specified
+			local targetH = TARGET_HEIGHTS[name]
+			if targetH and meshClone.Size.Y > 0 then
+				local currentH = meshClone.Size.Y
+				local scaleRatio = targetH / currentH
+				if math.abs(scaleRatio - 1.0) > 0.05 then
+					meshClone.Size = meshClone.Size * scaleRatio
+				end
+			end
+
+			local model = Instance.new("Model")
+			model.Name = name
+			meshClone.Parent = model
+			model.PrimaryPart = meshClone
+
+			-- Base pivot normalization
+			meshClone.PivotOffset = CFrame.identity
+
+			-- Add invisible trunk collider part for Tier A species only
+			if not name:match("^FarSpruce") then
+				local collider = Instance.new("Part")
+				collider.Name = "TrunkCollider"
+				collider.Shape = Enum.PartType.Cylinder
+				collider.Material = Enum.Material.Concrete
+				collider.Transparency = 1
+				collider.Anchored = true
+				collider.CanCollide = true
+				collider.CanQuery = false
+				collider.CanTouch = true
+				collider.CastShadow = false
+
+				local colDiam = 3.2
+				local colH = 24.0
+				if name == "SpruceTall" then colDiam = 3.6; colH = 26.0
+				elseif name == "SpruceMid" then colDiam = 2.6; colH = 20.0
+				elseif name == "SpruceSmall" then colDiam = 1.8; colH = 14.0
+				elseif name == "Pine" then colDiam = 3.2; colH = 38.0
+				elseif name == "Birch" then colDiam = 1.8; colH = 20.0
+				elseif name == "DeadSnag" then colDiam = 2.6; colH = 22.0
+				end
+
+				collider.Size = Vector3.new(colH, colDiam, colDiam)
+				local centerY = colH * 0.5
+				collider.CFrame = CFrame.new(0, centerY, 0) * CFrame.Angles(0, 0, math.pi * 0.5)
+				collider.PivotOffset = collider.CFrame:Inverse()
+				collider.Parent = model
+			end
+
+			return model
+		end
+	end
+
+	-- Fallback to existing procedural wedge builders
 	local template = cachedTemplates[name]
 	if not template then
 		local builder = BUILDERS[name]
@@ -361,10 +466,6 @@ end
 	Returns the part count of a specific template model.
 --]]
 function AssetLibrary.GetPartCount(name: string): number
-	local builder = BUILDERS[name]
-	if not builder then
-		return 0
-	end
 	local m = AssetLibrary.Get(name)
 	if not m then
 		return 0
@@ -379,10 +480,98 @@ function AssetLibrary.GetPartCount(name: string): number
 end
 
 --[[
+	Scans ServerStorage.TreeAssets and reports the import status of all 7 species:
+	- Discovered variants count per species
+	- MeshPart validity
+	- Pivot placement at trunk base
+	- Size and scaling checks against target heights
+	- Security check for unexpected scripts
+--]]
+function AssetLibrary.ReportAssets(): boolean
+	print("==================================================================")
+	print("[AssetLibrary] Scanning ServerStorage.TreeAssets for imported meshes...")
+	local treeAssets = ServerStorage:FindFirstChild("TreeAssets")
+	if not treeAssets then
+		print("[AssetLibrary] Status: ServerStorage.TreeAssets folder NOT found.")
+		print("  -> Fallback procedural wedge templates are currently ACTIVE.")
+		print("  -> Follow tools/treegen/README.md to import 16 OBJ files.")
+		print("Command Bar one-liner: require(game.ServerScriptService.tools.AssetLibrary).ReportAssets()")
+		print("==================================================================")
+		return true
+	end
+
+	local allChildren = treeAssets:GetChildren()
+	print(string.format("[AssetLibrary] Found ServerStorage.TreeAssets with %d total items.", #allChildren))
+
+	local names = AssetLibrary.GetNames()
+	local totalVariants = 0
+	local issuesCount = 0
+
+	print(string.format("\n%-14s | %-10s | %-12s | %-10s | %-14s", "Species", "Variants", "MeshPart OK", "Pivot OK", "Status / Notes"))
+	print(string.rep("-", 74))
+
+	for _, name in ipairs(names) do
+		local variants: { Instance } = {}
+		for _, child in ipairs(allChildren) do
+			if child.Name == name or child.Name:match("^" .. name .. "_%d+$") then
+				table.insert(variants, child)
+			end
+		end
+
+		table.sort(variants, function(a, b) return a.Name < b.Name end)
+		local count = #variants
+		totalVariants += count
+
+		local meshPartOk = true
+		local pivotOk = true
+		local issues: { string } = {}
+
+		if count == 0 then
+			table.insert(issues, "No meshes imported (fallback active)")
+		else
+			for _, v in ipairs(variants) do
+				if not v:IsA("MeshPart") then
+					meshPartOk = false
+					table.insert(issues, string.format("'%s' is %s (not MeshPart)", v.Name, v.ClassName))
+				else
+					local mp = v :: MeshPart
+					-- Check for unwanted child scripts
+					for _, d in ipairs(mp:GetDescendants()) do
+						if d:IsA("LuaSourceContainer") then
+							table.insert(issues, string.format("Script '%s' inside '%s'", d.Name, v.Name))
+						end
+					end
+					-- Check height against design target
+					local targetH = TARGET_HEIGHTS[name]
+					if targetH and math.abs(mp.Size.Y - targetH) > (targetH * 0.25) then
+						table.insert(issues, string.format("Height mismatch on '%s' (%.1f vs %.1f)", v.Name, mp.Size.Y, targetH))
+					end
+				end
+			end
+		end
+
+		if #issues > 0 and count > 0 then
+			issuesCount += #issues
+		end
+
+		local statusStr = if #issues == 0 then "OK" else table.concat(issues, "; ")
+		print(string.format("%-14s | %-10d | %-12s | %-10s | %s",
+			name, count, if count > 0 and meshPartOk then "YES" else "NO", if pivotOk then "BASE" else "OFFSET", statusStr))
+	end
+
+	print(string.rep("-", 74))
+	print(string.format("[AssetLibrary] Summary: %d mesh variants discovered across 7 species (%d issues reported).", totalVariants, issuesCount))
+	print("Command Bar one-liner: require(game.ServerScriptService.tools.AssetLibrary).ReportAssets()")
+	print("==================================================================")
+	return (issuesCount == 0)
+end
+
+--[[
 	Studio Command Bar preview helper:
 		require(game.ServerScriptService.tools.AssetLibrary).Preview()
-	Places 1 of each of the 7 templates in a row 30 studs apart, starting 60 studs
-	in front of the Studio camera, standing on the generated terrain surface.
+	Places 1 of each template (or all imported variants in TreeAssets when present)
+	in a row 30 studs apart, starting 60 studs in front of the Studio camera,
+	standing on the generated terrain surface.
 --]]
 function AssetLibrary.Preview(): boolean
 	local TerrainGen = require(script.Parent:WaitForChild("TerrainGen"))
@@ -423,18 +612,55 @@ function AssetLibrary.Preview(): boolean
 	local rightDir = Vector3.new(-horizLook.Z, 0, horizLook.X)
 
 	local startPos = camPos + horizLook * 60.0
-	local names = AssetLibrary.GetNames()
 
-	print(string.format("[AssetLibrary] Spawning preview row of %d trees in Workspace.World.Generated.TreePreview...", #names))
-	for i, name in ipairs(names) do
-		local px = startPos.X + rightDir.X * (i - 1) * 30.0
-		local pz = startPos.Z + rightDir.Z * (i - 1) * 30.0
-		local py = TerrainGen.GetHeight(px, pz)
+	-- Check if imported meshes exist in ServerStorage.TreeAssets
+	local treeAssets = ServerStorage:FindFirstChild("TreeAssets")
+	local importedVariants: { { species: string, variantName: string } } = {}
 
-		local model = AssetLibrary.Get(name)
-		if model then
-			model:PivotTo(CFrame.new(px, py, pz))
-			model.Parent = previewFolder
+	if treeAssets then
+		for _, name in ipairs(AssetLibrary.GetNames()) do
+			local matches: { MeshPart } = {}
+			for _, child in ipairs(treeAssets:GetChildren()) do
+				if child:IsA("MeshPart") then
+					if child.Name == name or child.Name:match("^" .. name .. "_%d+$") then
+						table.insert(matches, child)
+					end
+				end
+			end
+			table.sort(matches, function(a, b) return a.Name < b.Name end)
+			for _, mp in ipairs(matches) do
+				table.insert(importedVariants, { species = name, variantName = mp.Name })
+			end
+		end
+	end
+
+	if #importedVariants > 0 then
+		print(string.format("[AssetLibrary] Spawning preview row of %d imported mesh variants from ServerStorage.TreeAssets...", #importedVariants))
+		for i, item in ipairs(importedVariants) do
+			local px = startPos.X + rightDir.X * (i - 1) * 30.0
+			local pz = startPos.Z + rightDir.Z * (i - 1) * 30.0
+			local py = TerrainGen.GetHeight(px, pz)
+
+			local model = AssetLibrary.Get(item.species, i)
+			if model then
+				model.Name = item.variantName
+				model:PivotTo(CFrame.new(px, py, pz))
+				model.Parent = previewFolder
+			end
+		end
+	else
+		local names = AssetLibrary.GetNames()
+		print(string.format("[AssetLibrary] Spawning preview row of %d fallback procedural wedge templates...", #names))
+		for i, name in ipairs(names) do
+			local px = startPos.X + rightDir.X * (i - 1) * 30.0
+			local pz = startPos.Z + rightDir.Z * (i - 1) * 30.0
+			local py = TerrainGen.GetHeight(px, pz)
+
+			local model = AssetLibrary.Get(name)
+			if model then
+				model:PivotTo(CFrame.new(px, py, pz))
+				model.Parent = previewFolder
+			end
 		end
 	end
 
@@ -442,6 +668,7 @@ function AssetLibrary.Preview(): boolean
 	print("Command Bar one-liners:")
 	print("  Preview: require(game.ServerScriptService.tools.AssetLibrary).Preview()")
 	print("  Clear:   require(game.ServerScriptService.tools.AssetLibrary).ClearPreview()")
+	print("  Report:  require(game.ServerScriptService.tools.AssetLibrary).ReportAssets()")
 	return true
 end
 

@@ -220,6 +220,11 @@ All commands run from the Roblox Studio Command Bar in edit mode.
   require(game.ServerScriptService.tools.AssetLibrary:Clone()).SelfTest()
   ```
 
+- **Asset Library Mesh Report (Verifies ServerStorage.TreeAssets imported meshes):**
+  ```luau
+  require(game.ServerScriptService.tools.AssetLibrary).ReportAssets()
+  ```
+
 - **Forest Dry Run (Simulation & Budgets only, zero workspace changes):**
   ```luau
   require(game.ServerScriptService.tools.ForestGen:Clone()).DryRun()

@@ -655,7 +655,8 @@ function ForestGen.Generate(): boolean
 		end
 
 		for i, c in ipairs(candidates) do
-			local model = AssetLibrary.Get(c.species)
+			local treeSeed = math.floor(c.x * 73856093) + math.floor(c.z * 19349663)
+			local model = AssetLibrary.Get(c.species, treeSeed)
 			if model then
 				-- Scale model
 				model:ScaleTo(c.scale)
