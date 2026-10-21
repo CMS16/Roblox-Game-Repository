@@ -55,54 +55,42 @@ Because external scripts cannot upload assets directly into Roblox Studio, follo
 1. In **Asset Manager** -> **Images**, click **Bulk Import** and upload `tools/treegen/out/tree_atlas.png`.
 2. Once uploaded, right-click the asset and select **Copy Asset ID** (e.g. `rbxassetid://1234567890`).
 
-### Step 3: Populate `ServerStorage.TreeAssets`
-1. In the Studio Explorer, look under `game.ServerStorage`.
-2. Create a `Folder` named **`TreeAssets`** if it does not already exist:
+### Step 3: Populate and Configure `ServerStorage.TreeAssets` (Automated)
+Instead of manually moving and configuring 16 parts by hand, use the automated **`TreeImport`** tool from the Studio Command Bar:
+
+1. **Check imported meshes in Workspace:**
    ```luau
-   -- Run in Command Bar if needed:
-   local f = Instance.new("Folder")
-   f.Name = "TreeAssets"
-   f.Parent = game.ServerStorage
+   require(game.ServerScriptService.tools.TreeImport).Check()
    ```
-3. Drag or paste the 16 imported `MeshPart`s into `game.ServerStorage.TreeAssets`.
-4. Verify that each `MeshPart` has its exact variant name:
-   - `SpruceTall_1`, `SpruceTall_2`, `SpruceTall_3`
-   - `SpruceMid_1`, `SpruceMid_2`
-   - `SpruceSmall_1`, `SpruceSmall_2`
-   - `Pine_1`, `Pine_2`
-   - `Birch_1`, `Birch_2`
-   - `DeadSnag_1`, `DeadSnag_2`
-   - `FarSpruce_1`, `FarSpruce_2`, `FarSpruce_3`
+   *Expected output: Lists all 16 imports found in Workspace, verifies their types and heights, and warns if any are missing or duplicated.*
 
-### Step 4: Configure MeshPart Properties
-Select all 16 `MeshPart`s in `ServerStorage.TreeAssets` and set:
-- **Anchored:** `true`
-- **CanCollide:** `false`
-- **CanQuery:** `false`
-- **CanTouch:** `false`
-- **TextureID:** Set to the uploaded texture ID (or configure `AssetLibrary.Config.TreeTextureId = "rbxassetid://..."`).
-- **CastShadow:** `true` for Tier A species; `false` for `FarSpruce_1..3`.
-
-### Step 5: Verify Pivot Placement
-1. Select any mesh in `ServerStorage.TreeAssets` and switch to the **Move** tool (`Ctrl + 2`).
-2. Verify that the move pivot gizmo sits directly at the center of the trunk base at $(0, 0, 0)$ (where the trunk enters the ground).
-3. If Studio centered the bounding box instead of preserving the base origin, run this one-liner in the Studio Command Bar to reset base pivots:
+2. **Organize, configure properties, set trunk base pivots, and move to `ServerStorage.TreeAssets`:**
    ```luau
-   for _, m in ipairs(game.ServerStorage.TreeAssets:GetChildren()) do
-       if m:IsA("MeshPart") then
-           m.PivotOffset = CFrame.new(0, -m.Size.Y * 0.5, 0)
-       end
-   end
+   require(game.ServerScriptService.tools.TreeImport).Organise("rbxassetid://YOUR_TEXTURE_ID_HERE")
    ```
+   *Automatically sets `Anchored = true`, `CanCollide = false`, `CanQuery = false`, `CanTouch = false`, `CastShadow`, `PivotOffset` at base $(0, -Size.Y/2, 0)$, moves them into `ServerStorage.TreeAssets`, deletes the originals from Workspace, and registers an undo checkpoint with ChangeHistoryService.*
 
-### Step 6: Validate with `AssetLibrary.ReportAssets()`
+### Step 4: Validate with `AssetLibrary.ReportAssets()`
 In the Studio Command Bar, run:
 ```luau
 require(game.ServerScriptService.tools.AssetLibrary).ReportAssets()
 ```
-Expected output: A verification report confirming all 7 species are recognized with their variants, pivots, dimensions, and materials.
+Expected output: A verification report confirming all 7 species are recognized with their variants, base pivots, dimensions, and materials.
 
 ---
 
-## 3. Fallback Mechanism
+## 3. Tree Import Command Summary
+
+| Command | Purpose |
+| :--- | :--- |
+| `require(game.ServerScriptService.tools.TreeImport).Check()` | Inspects Workspace imports without moving anything |
+| `require(game.ServerScriptService.tools.TreeImport).Organise("rbxassetid://...")` | Auto-configures, pivots, textures, and moves to `ServerStorage.TreeAssets` |
+| `require(game.ServerScriptService.tools.AssetLibrary).ReportAssets()` | Audits `ServerStorage.TreeAssets` and reports status |
+| `require(game.ServerScriptService.tools.AssetLibrary).Preview()` | Spawns a row of all imported variants 60 studs ahead of the camera |
+| `require(game.ServerScriptService.tools.AssetLibrary).ClearPreview()` | Removes the preview folder |
+
+---
+
+## 4. Fallback Mechanism
 If `game.ServerStorage.TreeAssets` is empty or missing, `AssetLibrary.Get(name)` automatically falls back to the native procedural wedge models. Zero breakage occurs if meshes are not yet imported.
+
