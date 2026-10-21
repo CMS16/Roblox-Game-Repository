@@ -16,6 +16,11 @@ This document defines the canonical geographic layout, dimensions, elevations, c
   - $-Z$ = North
   - $+Y$ = Up
 - **Origin $(0, 0, 0)$:** Village centre.
+- **Physical Voxel Grid & Offset Compensation:**
+  - Roblox Smooth Terrain voxels have physical boundaries at ..., $-6, -2, 2, 6, ...$ ($4k + 2$).
+  - Measured surface elevation is design height $+2.0$ studs everywhere when uncompensated.
+  - Procedural generation applies `gridShift = { x = 0.0, y = 2.0, z = 0.0 }` in the voxel layer: solid occupancy for voxel $[a, a+4]$ is computed from $(h - 2.0)$ and water occupancy from $(w - 2.0)$, aligning the physical collision hull exactly with canonical design elevations (Village $Y = 0$, Halt $Y = 38$, Station $Y = 55$) while preserving design coordinates in analytical math.
+  - Measured horizontal offsets (river water delta $+0.1$, road delta $0.0$) are $< 0.75$ studs, so $X$ and $Z$ shifts are $0.0$.
 
 ---
 
@@ -46,23 +51,38 @@ This document defines the canonical geographic layout, dimensions, elevations, c
 - **Radius:** Approximately $220$ studs of flat terrain.
 - **Blending:** Blends smoothly into the surrounding valley over $120$ studs (outer radius $\approx 340$ studs).
 
-### River & Log Crossing
+### River, Ford & Two-Stage Bank Profile
 - **Alignment:** Runs west-to-east continuously across the entire map width along key control points:
   - $(-1500, -70)$
   - $(-1400, -70)$
-  - $(-520, -90)$ (log crossing)
+  - $(-520, -90)$ (log crossing ford)
   - $(-250, -110)$ (road bridge crossing)
   - $(100, -100)$
   - $(600, -150)$
   - $(1400, -110)$
   - $(1500, -110)$
-- **Dimensions:** Width approximately $24$ studs (acceptable range $18$ to $32$ studs).
+- **Dimensions:** Waterline width approximately $24.6$ studs (acceptable range $18$ to $32$ studs).
 - **Elevations:**
-  - River bed: $Y = -6$ studs.
-  - Water surface: $Y = -2$ studs.
-  - Normal water depth: $4$ studs.
-- **Log Crossing Shallows:** Near $(-520, -90)$, the river bed rises so the water depth is at most $2$ studs deep (wadeable, nominal $1.8$ studs depth at bed $Y = -3.8$) across a $30$-stud stretch ($X \in [-535, -505]$).
-- **Banks:** Flanked by muddy banks blending up into the valley floor.
+  - River bed: $Y = -6$ studs (constant along entire river length, including ford).
+  - Standard water surface: $Y = -2$ studs.
+  - Standard water depth: $4$ studs.
+- **Log Crossing Ford (|x + 520| <= 15, riverDist <= 24):**
+  - River bed is maintained at $Y = -6.0$ studs.
+  - Water surface elevation drops to $Y = -4.0$ studs in the ford zone (written as water occupancy $0.5$ in voxel $[-8, -4]$ above the solid bed in voxel $[-12, -8]$).
+  - Physical wade depth: Exactly $-4.0 - (-6.0) = 2.0$ studs (wadeable $\le 2.0$).
+  - Voxel Independence: Placing water in $[-8, -4]$ and bed in $[-12, -8]$ eliminates single-material voxel competition, guaranteeing $0$ river gaps.
+  - Visual Trade-off: Produces a 2-stud water step at $X = -535$ and $X = -505$. Fallback if visually unacceptable is uniform full-depth river (bed $-6$, water $-2$, depth $4$) with overhead log bridge crossing.
+- **Two-Stage River Bank Profile:**
+  - *Stage (a) Bed to Waterline Margin:* River bed $Y = -6.0$ extends to $riverDist = 11$, rising via smoothstep to $Y = -1.0$ at $riverDist = 13$. Waterline ($Y = -2.0$) sits at $riverDist \approx 12.3$, guaranteeing a river width of $\approx 24.6$ studs.
+  - *Stage (b) Slope-Limited Rise:* From $riverDist = 13$ to bank edge, smoothstep rises to surrounding ground with bank width dynamically computed from $\Delta Y = \text{ground} - (-1.0)$:
+    $$\text{bankWidth} = \text{clamp}\left(\frac{\Delta Y}{\tan \theta_{\text{target}}} \times 1.5, 12, 160\right)$$
+    Target slopes: $\le 20^\circ$ in the open valley, $\le 35^\circ$ at mountain passes.
+  - *Skirt Taper at Map Boundaries:* For $riverDist < 250$ studs, outer mountain skirts taper from $Y = 220$ down to $Y = 25$ at the river exits, completely eliminating slot canyons.
+- **Bank Materials:** `Mud` near the water ($riverDist \le 16$, height $< 2.0$), blending gently into `LeafyGrass` on the gentle slopes. Because bank slopes are $\le 28^\circ$, rock outcrop rules ($> 30^\circ$) do not trigger on riverbanks.
+
+### Corridor River Protection Rule
+- Inside the active river channel ($riverDist < 24$ studs), all corridor blends (rail, road, east road, trail) are suppressed.
+- Eliminates rock fins across the river channel at the road bridge $(-250, -110)$ and removes road abutment gradient violations without needing narrow bridge exclusion boxes.
 
 ### Ridges & High Grounds
 - **North Ridge:** Rises to $Y \approx +120$ around $Z = -900$. Dense forest covers its lower slopes.

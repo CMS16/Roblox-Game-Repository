@@ -29,7 +29,40 @@ local TerrainConfig = {
 	voxelResolution = 4, -- studs per voxel
 	waterLevel = -2, -- water surface elevation in studs
 	riverBedNormal = -6, -- standard river bed elevation in studs
-	riverBedLogCrossing = -3.8, -- wadeable shallows bed elevation (depth 1.8 studs <= 2.0)
+
+	-- Measured physical voxel grid shift (real voxel boundaries sit at 4k+2)
+	-- Compensates for +2.0 stud rendered surface offset without changing design coordinates.
+	-- Measured horizontal deltas: river water center (+0.1) and road center (0.0) are < 0.75 studs.
+	gridShift = {
+		x = 0.0,
+		y = 2.0,
+		z = 0.0,
+	},
+
+	-- Log crossing ford shallow zone near (-520, -90)
+	-- Bed is kept at -6.0. Water level is -4.0 in this zone (depth 2.0 studs <= 2.0).
+	-- Voxel [-8, -4] holds Water (occ 0.5); voxel [-12, -8] holds solid Mud (occ 1.0).
+	ford = {
+		centerX = -520,
+		centerZ = -90,
+		halfWidthX = 15.0,
+		maxRiverDist = 24.0,
+		waterLevel = -4.0,
+	},
+
+	-- River channel and two-stage bank profile
+	river = {
+		waterLevel = -2.0, -- standard water level
+		bedY = -6.0, -- standard river bed elevation
+		bedWidth = 11.0, -- half-width of flat river bed
+		stage1Dist = 13.0, -- transition distance to just above waterline
+		stage1Y = -1.0, -- elevation just above waterline (-2.0)
+		maxValleySlope = 20.0, -- maximum slope degrees in open valley
+		maxSkirtSlope = 35.0, -- maximum slope degrees in mountain skirts
+		maxBankWidth = 160.0, -- maximum horizontal bank width clamp
+		skirtTaperDist = 250.0, -- distance to taper outer skirts near river mouth passes
+		skirtTaperMinY = 25.0, -- minimum skirt elevation at map boundary river passes
+	},
 
 	-- Open Forest Relief Parameters (Task 2)
 	relief = {
@@ -89,7 +122,7 @@ local RAIL_CORRIDOR: { Waypoint } = {
 local TRAIL_CORRIDOR: { Waypoint } = {
 	{ x = -620, z = -420, y = 38 },
 	{ x = -560, z = -300, y = 18 },
-	{ x = -520, z = -90, y = -3.8 }, -- Log crossing shallows
+	{ x = -520, z = -90, y = -6.0 }, -- Log crossing shallows (bed at -6.0)
 	{ x = -380, z = -20, y = 0 },
 	{ x = -120, z = 30, y = 0 },
 	{ x = -80, z = 50, y = 0 }, -- Village NW edge
@@ -188,6 +221,22 @@ local function getRollingHillsNoise(x: number, z: number): number
 end
 
 --[[
+	Evaluates water surface elevation at world coordinates (x, z).
+	Pure mathematical function returning normal water level (-2.0),
+	except in the ford zone (|x + 520| <= 15 and riverDist <= 24) where it returns -4.0.
+--]]
+local function getWaterLevel(x: number, z: number): number
+	local ford = TerrainConfig.ford
+	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
+	if math.abs(x - ford.centerX) <= ford.halfWidthX and riverDist <= ford.maxRiverDist then
+		return ford.waterLevel
+	end
+	return TerrainConfig.waterLevel
+end
+
+TerrainGen.GetWaterLevel = getWaterLevel
+
+--[[
 	Evaluates the canonical Chapter 2 heightfield elevation at world coordinate (x, z).
 --]]
 local function getHeight(x: number, z: number): number
@@ -196,6 +245,14 @@ local function getHeight(x: number, z: number): number
 	local dz = math.max(0, math.abs(z) - 650) / (1200 - 650)
 	local skirtT = math.max(dx, dz)
 	local skirtHeight = 220 * (skirtT ^ 2.2)
+
+	-- Taper outer skirt near river pass (eliminates sheer slot canyons at map ends)
+	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
+	if riverDist < TerrainConfig.river.skirtTaperDist and skirtT > 0 then
+		local taper = smoothstep(0, TerrainConfig.river.skirtTaperDist, riverDist)
+		local passMinY = TerrainConfig.river.skirtTaperMinY
+		skirtHeight = lerp(passMinY * (skirtT ^ 1.5), skirtHeight, taper)
+	end
 
 	-- Rolling hills relief (fades out at skirts)
 	local relief = getRollingHillsNoise(x, z)
@@ -231,7 +288,6 @@ local function getHeight(x: number, z: number): number
 	relief *= corridorMask
 
 	-- Fade relief near river channel so river banks stay strictly controlled
-	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
 	local riverBankFade = smoothstep(14, 45, riverDist)
 	relief *= riverBankFade
 
@@ -308,54 +364,61 @@ local function getHeight(x: number, z: number): number
 		baseY = lerp(baseY, 55, sW)
 	end
 
-	-- 4. River Channel (carved down to bed; continuous from west to east)
-	if riverDist < 22 then
-		-- Log crossing shallows: near (-520, -90) across X in [-535, -505]
-		local crossingDist = math.sqrt((x - (-520)) ^ 2 + (z - (-90)) ^ 2)
-		local bedY: number
-		if crossingDist < 20 then
-			bedY = TerrainConfig.riverBedLogCrossing -- -3.8 (wadeable depth 1.8 studs <= 2.0)
-		elseif crossingDist < 45 then
-			bedY = lerp(TerrainConfig.riverBedLogCrossing, TerrainConfig.riverBedNormal, smoothstep(20, 45, crossingDist))
-		else
-			bedY = TerrainConfig.riverBedNormal -- -6.0
-		end
-
-		if riverDist <= 11 then
+	-- 4. River Channel & Two-Stage Reshaping (Task 5)
+	local rCfg = TerrainConfig.river
+	if riverDist <= rCfg.stage1Dist then
+		-- Stage (a): Bed to just above waterline (-1.0)
+		local bedY = rCfg.bedY
+		if riverDist <= rCfg.bedWidth then
 			baseY = bedY
 		else
-			local bankW = smoothstep(11, 18, riverDist)
-			baseY = lerp(bedY, baseY, bankW)
+			local w = smoothstep(rCfg.bedWidth, rCfg.stage1Dist, riverDist)
+			baseY = lerp(bedY, rCfg.stage1Y, w)
+		end
+	else
+		-- Stage (b): Slope-limited rise to surrounding ground
+		local surroundingY = baseY
+		if surroundingY > rCfg.stage1Y then
+			local deltaY = surroundingY - rCfg.stage1Y
+			local isSkirt = (skirtT > 0.05)
+			local maxSlopeDeg = if isSkirt then rCfg.maxSkirtSlope else rCfg.maxValleySlope
+			local targetTan = math.tan(math.rad(maxSlopeDeg))
+			local neededWidth = (deltaY / targetTan) * 1.5
+			local bankWidth = math.clamp(neededWidth, 12, rCfg.maxBankWidth)
+
+			local bankEndDist = rCfg.stage1Dist + bankWidth
+			if riverDist < bankEndDist then
+				local w = smoothstep(rCfg.stage1Dist, bankEndDist, riverDist)
+				baseY = lerp(rCfg.stage1Y, surroundingY, w)
+			end
 		end
 	end
 
-	-- 5. Corridors (blend terrain smoothly toward corridor elevation)
-	-- Rail Corridor: width 14 (half-width 7), blend margin 11
-	if railDist < 18 then
-		local w = 1 - smoothstep(7, 18, railDist)
-		baseY = lerp(baseY, railY, w)
-	end
+	-- 5. Corridors: inside the river channel (riverDist < 24), NO corridor blend applies
+	if riverDist >= 24 then
+		-- Rail Corridor: width 14 (half-width 7), blend margin 11
+		if railDist < 18 then
+			local w = 1 - smoothstep(7, 18, railDist)
+			baseY = lerp(baseY, railY, w)
+		end
 
-	-- Road Corridor: width 14 (half-width 7), blend margin 11
-	-- Note: road bridge span crosses above river between Z = -125 and Z = -95
-	if roadDist < 18 then
-		local isBridgeSpan = math.abs(x - (-250)) <= 10 and z >= -125 and z <= -95
-		if not isBridgeSpan then
+		-- Road Corridor: width 14 (half-width 7), blend margin 11
+		if roadDist < 18 then
 			local w = 1 - smoothstep(7, 18, roadDist)
 			baseY = lerp(baseY, roadY, w)
 		end
-	end
 
-	-- East Road Corridor: width 14 (half-width 7), blend margin 11
-	if erDist < 18 then
-		local w = 1 - smoothstep(7, 18, erDist)
-		baseY = lerp(baseY, erY, w)
-	end
+		-- East Road Corridor: width 14 (half-width 7), blend margin 11
+		if erDist < 18 then
+			local w = 1 - smoothstep(7, 18, erDist)
+			baseY = lerp(baseY, erY, w)
+		end
 
-	-- Trail Corridor: width 5 (half-width 2.5), blend margin 5.5
-	if trailDist < 8 then
-		local w = 1 - smoothstep(2.5, 8, trailDist)
-		baseY = lerp(baseY, trailY, w)
+		-- Trail Corridor: width 5 (half-width 2.5), blend margin 5.5
+		if trailDist < 8 then
+			local w = 1 - smoothstep(2.5, 8, trailDist)
+			baseY = lerp(baseY, trailY, w)
+		end
 	end
 
 	-- Clamping to canonical bounds guarantees elevation is strictly within [-40, 220]
@@ -384,9 +447,9 @@ local function getMaterial(x: number, z: number, h: number?): Enum.Material
 		return Enum.Material.Rock
 	end
 
-	-- River bed and muddy banks
+	-- River bed and muddy banks (Mud near water, blends to LeafyGrass on gentle banks)
 	local riverDist, _ = distToPolyline(x, z, RIVER_POINTS)
-	if riverDist <= 18 and currentH < 0.5 then
+	if riverDist <= 16 and currentH < 2.0 then
 		return Enum.Material.Mud
 	end
 
@@ -610,6 +673,8 @@ end
 	Shared voxel construction rule: converts 2D column heightfield (sizeX x sizeZ)
 	into 3D materials and occupancies arrays across sizeY vertical voxel slices.
 	Used identically by chunked generation and the calibration test harness.
+	Applies vertical grid offset compensation (effH = h - shiftY, effWater = wLevel - shiftY)
+	so that rendered collision surface aligns with design heights on a (4k+2) voxel grid.
 --]]
 local function buildVoxelArrays(
 	sizeX: number,
@@ -619,8 +684,11 @@ local function buildVoxelArrays(
 	voxelRes: number,
 	columnH: { { number } },
 	columnMat: { { Enum.Material } },
-	waterLevel: number
+	waterLevelInput: number | { { number } }
 ): ({ { { Enum.Material } } }, { { { number } } })
+	local shiftY = TerrainConfig.gridShift.y
+	local isWaterTable = typeof(waterLevelInput) == "table"
+
 	local materials = table.create(sizeX)
 	local occupancies = table.create(sizeX)
 
@@ -632,6 +700,7 @@ local function buildVoxelArrays(
 
 		local rowH = columnH[ix]
 		local rowMat = columnMat[ix]
+		local rowWater = if isWaterTable then (waterLevelInput :: { { number } })[ix] else nil
 
 		for iy = 1, sizeY do
 			local matZ = table.create(sizeZ)
@@ -645,27 +714,32 @@ local function buildVoxelArrays(
 			for iz = 1, sizeZ do
 				local h = rowH[iz]
 				local mat = rowMat[iz]
+				local wLevel = if rowWater then rowWater[iz] else (waterLevelInput :: number)
 
-				if topY <= h then
+				-- Offset compensation: effective heights in voxel space
+				local effH = h - shiftY
+				local effWater = wLevel - shiftY
+
+				if topY <= effH then
 					-- Fully solid terrain
 					matZ[iz] = mat
 					occZ[iz] = 1.0
-				elseif botY < h and h < topY then
+				elseif botY < effH and effH < topY then
 					-- Terrain surface boundary
-					local occ = math.clamp((h - botY) / voxelRes, 0.05, 1.0)
+					local occ = math.clamp((effH - botY) / voxelRes, 0.05, 1.0)
 					matZ[iz] = mat
 					occZ[iz] = occ
 				else
 					-- Above terrain surface
-					if h < waterLevel and botY < waterLevel then
-						if topY <= waterLevel then
+					if effH < effWater and botY < effWater then
+						if topY <= effWater then
 							-- Fully submerged water
 							matZ[iz] = Enum.Material.Water
 							occZ[iz] = 1.0
 						else
-							-- Water surface boundary at waterLevel
+							-- Water surface boundary at effWater
 							matZ[iz] = Enum.Material.Water
-							occZ[iz] = math.clamp((waterLevel - botY) / voxelRes, 0.05, 1.0)
+							occZ[iz] = math.clamp((effWater - botY) / voxelRes, 0.05, 1.0)
 						end
 					else
 						-- Air
@@ -769,7 +843,8 @@ local function verifyRiver(): (number, number)
 	for _, s in ipairs(samples) do
 		totalSamples += 1
 		local h, mat = sampleSurfaceHeight(s.x, s.z, false)
-		if mat ~= Enum.Material.Water and h >= TerrainConfig.waterLevel then
+		local targetWaterY = getWaterLevel(s.x, s.z)
+		if mat ~= Enum.Material.Water and h >= targetWaterY then
 			gapCount += 1
 			warn(string.format("[TerrainGen] River gap at (%.1f, %.1f): no water detected (height=%.2f, mat=%s)",
 				s.x, s.z, h, if mat then mat.Name else "nil"))
@@ -806,20 +881,66 @@ local function verifyRiver(): (number, number)
 		end
 	end
 
-	-- Log crossing wade depth check
+	-- Log crossing wade depth check (expected <= 2.0)
 	local waterY, _ = sampleSurfaceHeight(-520, -90, false)
 	local bedY, _ = sampleSurfaceHeight(-520, -90, true)
 	local wadeDepth = waterY - bedY
 	if wadeDepth <= 2.0 and wadeDepth >= 0 then
-		print(string.format("[TerrainGen] [PASS] Log Crossing (-520, -90): Water Y=%.2f, Bed Y=%.2f, Wade Depth=%.2f studs (wadeable <= 2.0)",
+		print(string.format("[TerrainGen] [PASS] Log Crossing (-520, -90): Water Y=%.2f, Bed Y=%.2f, Wade Depth=%.2f studs (expected <= 2.0)",
 			waterY, bedY, wadeDepth))
 	else
 		warn(string.format("[TerrainGen] [WARN] Log Crossing wade depth violation: Water Y=%.2f, Bed Y=%.2f, Depth=%.2f studs (expected <= 2.0)",
 			waterY, bedY, wadeDepth))
 	end
 
+	-- River banks slope verification (sample both banks every 40 studs along RIVER_POINTS)
+	local maxBankSlope = 0.0
+	local bankSlopeWarnCount = 0
+	for i = 1, #RIVER_POINTS - 1 do
+		local a = RIVER_POINTS[i]
+		local b = RIVER_POINTS[i + 1]
+		local segLen = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+		local steps = math.max(1, math.ceil(segLen / 40))
+		local tx = (b.x - a.x) / segLen
+		local tz = (b.z - a.z) / segLen
+		local nx = -tz
+		local nz = tx
+
+		for s = 0, steps - 1 do
+			local t = s / steps
+			local px = a.x + t * (b.x - a.x)
+			local pz = a.z + t * (b.z - a.z)
+
+			for _, side in ipairs({ 1.0, -1.0 }) do
+				local p1x = px + 13.0 * nx * side
+				local p1z = pz + 13.0 * nz * side
+				local p2x = px + 28.0 * nx * side
+				local p2z = pz + 28.0 * nz * side
+
+				local h1, _ = sampleSurfaceHeight(p1x, p1z, true)
+				local h2, _ = sampleSurfaceHeight(p2x, p2z, true)
+				local slopeDeg = math.deg(math.atan2(math.abs(h2 - h1), 15.0))
+				if slopeDeg > maxBankSlope then
+					maxBankSlope = slopeDeg
+				end
+
+				if slopeDeg > 35.0 then
+					bankSlopeWarnCount += 1
+					warn(string.format("[TerrainGen] River bank slope violation at (%.1f, %.1f) side %.0f: %.1f deg (expected <= 35 deg)",
+						px, pz, side, slopeDeg))
+				end
+			end
+		end
+	end
+
+	if bankSlopeWarnCount == 0 then
+		print(string.format("[TerrainGen] [PASS] River Banks: Sampled both banks every 40 studs, max slope = %.1f deg (expected <= 35 deg).", maxBankSlope))
+	else
+		warn(string.format("[TerrainGen] [WARN] River Banks: %d bank slope violations > 35 deg (max slope = %.1f deg).", bankSlopeWarnCount, maxBankSlope))
+	end
+
 	print(string.format("[TerrainGen] River verified: %d samples, %d gaps", totalSamples, gapCount))
-	return gapCount, widthWarnCount
+	return gapCount, widthWarnCount, bankSlopeWarnCount
 end
 
 --[[
@@ -858,8 +979,8 @@ local function runVerificationPass(): (number, number)
 		warn(string.format("[TerrainGen] [WARN] Station Plateau height mismatch: Y=%.2f (target 55)", stationY))
 	end
 
-	-- 2. River Verification (Task 1)
-	local riverGaps, riverWidthWarns = verifyRiver()
+	-- 2. River Verification (Task 1 & Task 6)
+	local riverGaps, riverWidthWarns, bankSlopeWarns = verifyRiver()
 	if riverGaps == 0 then
 		passedChecks += 1
 	else
@@ -867,6 +988,11 @@ local function runVerificationPass(): (number, number)
 	end
 	if riverWidthWarns > 0 then
 		warningsCount += riverWidthWarns
+	end
+	if bankSlopeWarns == 0 then
+		passedChecks += 1
+	else
+		warningsCount += bankSlopeWarns
 	end
 
 	-- 3. Corridor Slope Gradients Verification (sampled every 20 studs)
@@ -1010,21 +1136,31 @@ function TerrainGen.Generate(): boolean
 
 				local columnH: { { number } } = table.create(sizeX)
 				local columnMat: { { Enum.Material } } = table.create(sizeX)
+				local columnWater: { { number } } = table.create(sizeX)
 				local chunkMaxH = minY
+
+				local shiftX = TerrainConfig.gridShift.x
+				local shiftZ = TerrainConfig.gridShift.z
 
 				for ix = 1, sizeX do
 					local rowH = table.create(sizeZ)
 					local rowMat = table.create(sizeZ)
+					local rowWater = table.create(sizeZ)
 					columnH[ix] = rowH
 					columnMat[ix] = rowMat
-					local worldX = chunkX0 + (ix - 0.5) * voxelRes
+					columnWater[ix] = rowWater
+					local cx = chunkX0 + (ix - 0.5) * voxelRes
+					local sampleX = cx + shiftX
 
 					for iz = 1, sizeZ do
-						local worldZ = chunkZ0 + (iz - 0.5) * voxelRes
-						local h = getHeight(worldX, worldZ)
-						local mat = getMaterial(worldX, worldZ, h)
+						local cz = chunkZ0 + (iz - 0.5) * voxelRes
+						local sampleZ = cz + shiftZ
+						local h = getHeight(sampleX, sampleZ)
+						local mat = getMaterial(sampleX, sampleZ, h)
+						local wLevel = getWaterLevel(sampleX, sampleZ)
 						rowH[iz] = h
 						rowMat[iz] = mat
+						rowWater[iz] = wLevel
 						if h > chunkMaxH then
 							chunkMaxH = h
 						end
@@ -1050,7 +1186,7 @@ function TerrainGen.Generate(): boolean
 					voxelRes,
 					columnH,
 					columnMat,
-					TerrainConfig.waterLevel
+					columnWater
 				)
 
 				-- Write chunk voxels to Workspace.Terrain
