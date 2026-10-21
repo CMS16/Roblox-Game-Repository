@@ -40,36 +40,48 @@ local profiles: { [string]: LightingProfile } = {
 
 	["Dusk"] = {
 		ClockTime = 17.4, -- ~5:24 PM, sun low over west ridge, long amber shadows
-		Brightness = 1.6,
-		-- Task 3: Raised slightly as a first guess to prevent ground from reading nearly black
-		ExposureCompensation = 0.3,
-		Ambient = Color3.fromRGB(60, 66, 86),
-		OutdoorAmbient = Color3.fromRGB(100, 108, 130),
-		ColorShift_Top = Color3.fromRGB(255, 170, 110), -- Warm amber sunlight on top faces
-		EnvironmentDiffuseScale = 0.5,
-		EnvironmentSpecularScale = 0.5,
-		GlobalShadows = true,
+		Brightness = 1.6, -- Dim dusk illumination per art direction
+		ExposureCompensation = 0.1, -- Moody exposure keeping silhouettes distinct
+		Ambient = Color3.fromRGB(46, 52, 68), -- Cool shadowed valley ambient
+		OutdoorAmbient = Color3.fromRGB(80, 88, 108), -- Diffuse dusk sky ambient
+		ColorShift_Top = Color3.fromRGB(255, 170, 110), -- Warm amber sunset rim on top faces
+		EnvironmentDiffuseScale = 0.4, -- Soft diffuse environmental lighting
+		EnvironmentSpecularScale = 0.4, -- Subtle wet specular reflections
+		GlobalShadows = true, -- Crisp conifer and terrain shadows
+		ShadowSoftness = 0.2, -- Mildly softened realistic shadow penumbra
 		Atmosphere = {
-			Density = 0.38, -- Thick valley mist
-			Offset = 0.22,
-			Color = Color3.fromRGB(150, 162, 178), -- Cool slate mist
-			Decay = Color3.fromRGB(96, 88, 112), -- Purplish dusk fade into distance
-			Glare = 0.15,
-			Haze = 1.6,
+			Density = 0.38, -- Thick valley mist layering in lower ground
+			Offset = 0.25, -- Elevated horizon fog line per art palette
+			Color = Color3.fromRGB(110, 108, 133), -- #6E6C85 violet-grey fog per art palette
+			Decay = Color3.fromRGB(70, 57, 95), -- #46395F deep violet distance haze
+			Glare = 0.0, -- No direct camera glare
+			Haze = 2.2, -- Heavy atmospheric mist layering
+		},
+		Sky = {
+			CelestialBodiesShown = true, -- Moon and stars visible above mist
+			StarCount = 3000, -- Dense starfield at dusk
+			MoonAngularSize = 11.0, -- Standard realistic moon disc
+			SunAngularSize = 11.0, -- Low sun disc over western mountains
 		},
 		ColorCorrection = {
-			Saturation = -0.12, -- Muted, slightly desolate forest palette
-			Contrast = 0.10, -- Crisp dusk silhouette against mist
-			TintColor = Color3.fromRGB(236, 236, 255), -- Faint cool tint
+			Saturation = -0.2, -- Desaturated cold forest aesthetic per art palette
+			Contrast = 0.12, -- Mild contrast separating dark tree silhouettes from violet sky
+			TintColor = Color3.fromRGB(236, 236, 255), -- Subtle cool violet tint
 		},
 		Bloom = {
-			Intensity = 0.35,
-			Size = 20.0,
-			Threshold = 1.1, -- Only bright lights and direct sun bleed
+			Intensity = 0.35, -- Subtle bleed for light sources
+			Size = 24.0, -- Broad soft glow
+			Threshold = 1.1, -- High threshold so only sodium lamps/sun bleed
 		},
 		SunRays = {
-			Intensity = 0.05, -- Subtle crepuscular rays through the mist
-			Spread = 0.6,
+			Intensity = 0.03, -- Very low crepuscular rays through mist
+			Spread = 0.5, -- Tight sunbeams
+		},
+		DepthOfField = {
+			NearIntensity = 0.0, -- Zero near blur; player and foreground stay pin-sharp
+			FarIntensity = 0.15, -- Subtle far background atmospheric softness
+			FocusDistance = 60.0, -- Clear focus in gameplay range (60 studs)
+			InFocusRadius = 45.0, -- Generous depth of field radius
 		},
 	},
 }
@@ -121,6 +133,10 @@ function LightingProfiles.ApplyProfile(name: string): boolean
 	Lighting.EnvironmentDiffuseScale = profile.EnvironmentDiffuseScale
 	Lighting.EnvironmentSpecularScale = profile.EnvironmentSpecularScale
 	Lighting.GlobalShadows = profile.GlobalShadows
+	Lighting.LightingStyle = Enum.LightingStyle.Realistic
+	if profile.ShadowSoftness ~= nil then
+		Lighting.ShadowSoftness = profile.ShadowSoftness
+	end
 
 	-- Instantiate child effects if defined in profile
 	if profile.Atmosphere then
@@ -169,8 +185,47 @@ function LightingProfiles.ApplyProfile(name: string): boolean
 		rays.Parent = Lighting
 	end
 
+	if profile.Sky then
+		local sky = Instance.new("Sky")
+		sky.Name = "ChapterSky"
+		sky.CelestialBodiesShown = profile.Sky.CelestialBodiesShown
+		sky.StarCount = profile.Sky.StarCount
+		if profile.Sky.MoonAngularSize then
+			sky.MoonAngularSize = profile.Sky.MoonAngularSize
+		end
+		if profile.Sky.SunAngularSize then
+			sky.SunAngularSize = profile.Sky.SunAngularSize
+		end
+		CollectionService:AddTag(sky, EFFECT_TAG)
+		sky:SetAttribute(EFFECT_ATTRIBUTE, true)
+		sky.Parent = Lighting
+	end
+
+	if profile.DepthOfField then
+		local dof = Instance.new("DepthOfFieldEffect")
+		dof.Name = "ChapterDepthOfField"
+		dof.NearIntensity = profile.DepthOfField.NearIntensity
+		dof.FarIntensity = profile.DepthOfField.FarIntensity
+		dof.FocusDistance = profile.DepthOfField.FocusDistance
+		dof.InFocusRadius = profile.DepthOfField.InFocusRadius
+		CollectionService:AddTag(dof, EFFECT_TAG)
+		dof:SetAttribute(EFFECT_ATTRIBUTE, true)
+		dof.Parent = Lighting
+	end
+
 	print(string.format("[LightingProfiles] Applied lighting profile '%s'.", name))
 	return true
+end
+
+--[[
+	Studio Command Bar preview helper:
+		require(game.ReplicatedStorage.Shared.LightingProfiles).Preview("Dusk")
+	(defaults to "Dusk" if no profile name is passed).
+--]]
+function LightingProfiles.Preview(name: string?): boolean
+	local targetName = if name ~= nil and name ~= "" then name else "Dusk"
+	print(string.format("[LightingProfiles] Previewing profile '%s' in Studio edit mode...", targetName))
+	return LightingProfiles.ApplyProfile(targetName)
 end
 
 --[[

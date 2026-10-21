@@ -127,6 +127,20 @@ export type LightingSunRaysProps = {
 	Spread: number,
 }
 
+export type LightingSkyProps = {
+	CelestialBodiesShown: boolean,
+	StarCount: number,
+	MoonAngularSize: number?,
+	SunAngularSize: number?,
+}
+
+export type LightingDepthOfFieldProps = {
+	FarIntensity: number,
+	FocusDistance: number,
+	InFocusRadius: number,
+	NearIntensity: number,
+}
+
 export type LightingProfile = {
 	ClockTime: number,
 	Brightness: number,
@@ -137,10 +151,13 @@ export type LightingProfile = {
 	EnvironmentDiffuseScale: number,
 	EnvironmentSpecularScale: number,
 	GlobalShadows: boolean,
+	ShadowSoftness: number?,
 	Atmosphere: LightingAtmosphereProps?,
 	ColorCorrection: LightingColorCorrectionProps?,
 	Bloom: LightingBloomProps?,
 	SunRays: LightingSunRaysProps?,
+	Sky: LightingSkyProps?,
+	DepthOfField: LightingDepthOfFieldProps?,
 }
 
 -- Service / Controller lifecycle contracts

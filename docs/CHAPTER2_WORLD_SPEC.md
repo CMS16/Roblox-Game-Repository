@@ -148,10 +148,13 @@ This document defines the canonical geographic layout, dimensions, elevations, c
 - **Ambient:** Color3.fromRGB(46, 52, 68).
 - **OutdoorAmbient:** Color3.fromRGB(80, 88, 108).
 - **ColorShift_Top:** Color3.fromRGB(255, 170, 110).
-- **Atmosphere:** Density $0.38$, Offset $0.22$, Color (150, 162, 178), Decay (96, 88, 112), Glare $0.15$, Haze $1.6$.
-- **ColorCorrection:** Saturation $-0.12$, Contrast $0.10$, TintColor (236, 236, 255).
-- **Bloom:** Intensity $0.35$, Size $20.0$, Threshold $1.1$.
-- **SunRays:** Intensity $0.05$, Spread $0.6$.
+- **LightingStyle:** `Enum.LightingStyle.Realistic` (`ShadowSoftness = 0.2`).
+- **Atmosphere:** Density $0.38$, Offset $0.25$, Color `#6E6C85` (110, 108, 133), Decay `#46395F` (70, 57, 95), Glare $0.0$, Haze $2.2$.
+- **ColorCorrection:** Saturation $-0.20$, Contrast $0.12$, TintColor (236, 236, 255).
+- **Bloom:** Intensity $0.35$, Size $24.0$, Threshold $1.1$.
+- **SunRays:** Intensity $0.03$, Spread $0.5$.
+- **Sky:** `CelestialBodiesShown = true`, `StarCount = 3000`, `MoonAngularSize = 11.0`, `SunAngularSize = 11.0`.
+- **DepthOfField:** `NearIntensity = 0.0`, `FarIntensity = 0.15`, `FocusDistance = 60.0`, `InFocusRadius = 45.0`.
 
 ---
 
@@ -160,9 +163,47 @@ This document defines the canonical geographic layout, dimensions, elevations, c
   ```luau
   require(game.ServerScriptService.tools.TerrainGen).SelfTest()
   ```
-- **Procedural Generation (Studio Edit Mode only):**
+- **Procedural Terrain Generation (Studio Edit Mode only):**
   ```luau
   require(game.ServerScriptService.tools.TerrainGen).Generate()
   ```
   *Features an automatic pre-clear dry run guard and ChangeHistoryService atomic undo rollback on error.*
+
+---
+
+## 5. Forest and Atmosphere Commands
+All commands run from the Roblox Studio Command Bar in edit mode.
+
+- **Preview Dusk Lighting Profile:**
+  ```luau
+  require(game.ReplicatedStorage.Shared.LightingProfiles).Preview("Dusk")
+  ```
+  *(To restore default menu lighting: `require(game.ReplicatedStorage.Shared.LightingProfiles).Apply("Menu")`)*
+
+- **Asset Library Validation:**
+  ```luau
+  require(game.ServerScriptService.tools.AssetLibrary:Clone()).SelfTest()
+  ```
+
+- **Forest Dry Run (Simulation & Budgets only, zero workspace changes):**
+  ```luau
+  require(game.ServerScriptService.tools.ForestGen:Clone()).DryRun()
+  ```
+
+- **Forest Self-Test:**
+  ```luau
+  require(game.ServerScriptService.tools.ForestGen:Clone()).SelfTest()
+  ```
+
+- **Procedural Forest Generation (Studio Edit Mode only):**
+  ```luau
+  require(game.ServerScriptService.tools.ForestGen:Clone()).Generate()
+  ```
+  *Generates into `Workspace.World.Generated.Forest` organized by 240-stud spatial tiles (`Tile_X_Z`), tagged with CollectionService `GeneratedForest`, and protected with ChangeHistoryService atomic undo recording.*
+
+- **Clear Generated Forest:**
+  ```luau
+  require(game.ServerScriptService.tools.ForestGen:Clone()).Clear()
+  ```
+  *Removes `Workspace.World.Generated.Forest` while strictly preserving `Workspace.World.Authored`.*
 

@@ -211,6 +211,78 @@ local function distToPolyline(px: number, pz: number, waypoints: { any }): (numb
 	return minDist, bestTargetY
 end
 
+-- Exported Corridor & River polyline definitions
+TerrainGen.Corridors = {
+	Rail = RAIL_CORRIDOR,
+	Trail = TRAIL_CORRIDOR,
+	Road = ROAD_CORRIDOR,
+	EastRoad = EAST_ROAD_CORRIDOR,
+}
+TerrainGen.RiverPoints = RIVER_POINTS
+
+--[[
+	Returns distance from world coordinate (x, z) to the canonical river centerline polyline.
+--]]
+function TerrainGen.GetRiverDistance(x: number, z: number): number
+	local d, _ = distToPolyline(x, z, RIVER_POINTS)
+	return d
+end
+
+--[[
+	Returns (minDist, corridorType) for the nearest corridor to world coordinate (x, z).
+	corridorType is one of "Rail", "Road", "EastRoad", "Trail".
+--]]
+function TerrainGen.GetNearestCorridor(x: number, z: number): (number, string)
+	local railD, _ = distToPolyline(x, z, RAIL_CORRIDOR)
+	local trailD, _ = distToPolyline(x, z, TRAIL_CORRIDOR)
+	local roadD, _ = distToPolyline(x, z, ROAD_CORRIDOR)
+	local erD, _ = distToPolyline(x, z, EAST_ROAD_CORRIDOR)
+
+	local minD = railD
+	local cType = "Rail"
+	if roadD < minD then
+		minD = roadD
+		cType = "Road"
+	end
+	if erD < minD then
+		minD = erD
+		cType = "EastRoad"
+	end
+	if trailD < minD then
+		minD = trailD
+		cType = "Trail"
+	end
+	return minD, cType
+end
+
+-- Canonical key landmarks for playable distance evaluation
+local PLAYABLE_POIS = {
+	{ name = "Village", x = 0, z = 60 },
+	{ name = "Halt", x = -620, z = -420 },
+	{ name = "Station", x = 760, z = 40 },
+	{ name = "Bridge", x = -250, z = -110 },
+	{ name = "LogCrossing", x = -520, z = -90 },
+}
+TerrainGen.POIs = PLAYABLE_POIS
+
+--[[
+	Returns distance from world coordinate (x, z) to the nearest playable line
+	(corridors: Rail, Trail, Road, East Road; or POIs: Village, Halt, Station, Bridge, Log Crossing).
+--]]
+function TerrainGen.GetDistanceToPlayable(x: number, z: number): number
+	local corridorD, _ = TerrainGen.GetNearestCorridor(x, z)
+	local minD = corridorD
+	for _, poi in ipairs(PLAYABLE_POIS) do
+		local dx = x - poi.x
+		local dz = z - poi.z
+		local d = math.sqrt(dx * dx + dz * dz)
+		if d < minD then
+			minD = d
+		end
+	end
+	return minD
+end
+
 -- Deterministic rolling hills relief noise (wavelength 200-350 studs, amplitude 12-25 studs)
 local function getRollingHillsNoise(x: number, z: number): number
 	local freq = 1 / TerrainConfig.relief.rollingHillsWavelength
