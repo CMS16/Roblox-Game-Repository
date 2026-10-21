@@ -110,8 +110,22 @@ end
 LightingProfiles.ClearChapterEffects = clearChapterEffects
 
 --[[
+	Safely sets a property on an instance using pcall.
+	Outputs a single warn() on failure and guarantees no crash at runtime.
+--]]
+local function safeSetProperty(target: Instance, property: string, value: any)
+	local ok, err = pcall(function()
+		(target :: any)[property] = value
+	end)
+	if not ok then
+		warn(string.format("[LightingProfiles] Failed to set %s on %s: %s", property, target.Name, tostring(err)))
+	end
+end
+
+--[[
 	Applies a named lighting profile to game.Lighting.
-	Creates Atmosphere, ColorCorrection, Bloom, and SunRays as needed and tags them for cleanup.
+	Creates Atmosphere, ColorCorrection, Bloom, SunRays, Sky, and DepthOfField as needed.
+	Guaranteed never to throw or crash chapter load / cleanup sequence.
 --]]
 function LightingProfiles.ApplyProfile(name: string): boolean
 	local profile = profiles[name]
@@ -121,96 +135,110 @@ function LightingProfiles.ApplyProfile(name: string): boolean
 	end
 
 	-- Teardown any existing chapter effects before applying new ones
-	clearChapterEffects()
+	pcall(clearChapterEffects)
 
-	-- Apply core Lighting properties
-	Lighting.ClockTime = profile.ClockTime
-	Lighting.Brightness = profile.Brightness
-	Lighting.ExposureCompensation = profile.ExposureCompensation
-	Lighting.Ambient = profile.Ambient
-	Lighting.OutdoorAmbient = profile.OutdoorAmbient
-	Lighting.ColorShift_Top = profile.ColorShift_Top
-	Lighting.EnvironmentDiffuseScale = profile.EnvironmentDiffuseScale
-	Lighting.EnvironmentSpecularScale = profile.EnvironmentSpecularScale
-	Lighting.GlobalShadows = profile.GlobalShadows
-	Lighting.LightingStyle = Enum.LightingStyle.Realistic
+	-- Apply core Lighting properties safely
+	safeSetProperty(Lighting, "ClockTime", profile.ClockTime)
+	safeSetProperty(Lighting, "Brightness", profile.Brightness)
+	safeSetProperty(Lighting, "ExposureCompensation", profile.ExposureCompensation)
+	safeSetProperty(Lighting, "Ambient", profile.Ambient)
+	safeSetProperty(Lighting, "OutdoorAmbient", profile.OutdoorAmbient)
+	safeSetProperty(Lighting, "ColorShift_Top", profile.ColorShift_Top)
+	safeSetProperty(Lighting, "EnvironmentDiffuseScale", profile.EnvironmentDiffuseScale)
+	safeSetProperty(Lighting, "EnvironmentSpecularScale", profile.EnvironmentSpecularScale)
+	safeSetProperty(Lighting, "GlobalShadows", profile.GlobalShadows)
+
+	-- Note: Lighting.LightingStyle requires PluginOrOpenCloud capability and must be set
+	-- manually to Realistic in Studio's Properties window. It is omitted from runtime paths.
 	if profile.ShadowSoftness ~= nil then
-		Lighting.ShadowSoftness = profile.ShadowSoftness
+		safeSetProperty(Lighting, "ShadowSoftness", profile.ShadowSoftness)
 	end
 
 	-- Instantiate child effects if defined in profile
 	if profile.Atmosphere then
-		local atmo = Instance.new("Atmosphere")
-		atmo.Name = "ChapterAtmosphere"
-		atmo.Density = profile.Atmosphere.Density
-		atmo.Offset = profile.Atmosphere.Offset
-		atmo.Color = profile.Atmosphere.Color
-		atmo.Decay = profile.Atmosphere.Decay
-		atmo.Glare = profile.Atmosphere.Glare
-		atmo.Haze = profile.Atmosphere.Haze
-		CollectionService:AddTag(atmo, EFFECT_TAG)
-		atmo:SetAttribute(EFFECT_ATTRIBUTE, true)
-		atmo.Parent = Lighting
+		pcall(function()
+			local atmo = Instance.new("Atmosphere")
+			atmo.Name = "ChapterAtmosphere"
+			atmo.Density = profile.Atmosphere.Density
+			atmo.Offset = profile.Atmosphere.Offset
+			atmo.Color = profile.Atmosphere.Color
+			atmo.Decay = profile.Atmosphere.Decay
+			atmo.Glare = profile.Atmosphere.Glare
+			atmo.Haze = profile.Atmosphere.Haze
+			CollectionService:AddTag(atmo, EFFECT_TAG)
+			atmo:SetAttribute(EFFECT_ATTRIBUTE, true)
+			atmo.Parent = Lighting
+		end)
 	end
 
 	if profile.ColorCorrection then
-		local cc = Instance.new("ColorCorrectionEffect")
-		cc.Name = "ChapterColorCorrection"
-		cc.Saturation = profile.ColorCorrection.Saturation
-		cc.Contrast = profile.ColorCorrection.Contrast
-		cc.TintColor = profile.ColorCorrection.TintColor
-		CollectionService:AddTag(cc, EFFECT_TAG)
-		cc:SetAttribute(EFFECT_ATTRIBUTE, true)
-		cc.Parent = Lighting
+		pcall(function()
+			local cc = Instance.new("ColorCorrectionEffect")
+			cc.Name = "ChapterColorCorrection"
+			cc.Saturation = profile.ColorCorrection.Saturation
+			cc.Contrast = profile.ColorCorrection.Contrast
+			cc.TintColor = profile.ColorCorrection.TintColor
+			CollectionService:AddTag(cc, EFFECT_TAG)
+			cc:SetAttribute(EFFECT_ATTRIBUTE, true)
+			cc.Parent = Lighting
+		end)
 	end
 
 	if profile.Bloom then
-		local bloom = Instance.new("BloomEffect")
-		bloom.Name = "ChapterBloom"
-		bloom.Intensity = profile.Bloom.Intensity
-		bloom.Size = profile.Bloom.Size
-		bloom.Threshold = profile.Bloom.Threshold
-		CollectionService:AddTag(bloom, EFFECT_TAG)
-		bloom:SetAttribute(EFFECT_ATTRIBUTE, true)
-		bloom.Parent = Lighting
+		pcall(function()
+			local bloom = Instance.new("BloomEffect")
+			bloom.Name = "ChapterBloom"
+			bloom.Intensity = profile.Bloom.Intensity
+			bloom.Size = profile.Bloom.Size
+			bloom.Threshold = profile.Bloom.Threshold
+			CollectionService:AddTag(bloom, EFFECT_TAG)
+			bloom:SetAttribute(EFFECT_ATTRIBUTE, true)
+			bloom.Parent = Lighting
+		end)
 	end
 
 	if profile.SunRays then
-		local rays = Instance.new("SunRaysEffect")
-		rays.Name = "ChapterSunRays"
-		rays.Intensity = profile.SunRays.Intensity
-		rays.Spread = profile.SunRays.Spread
-		CollectionService:AddTag(rays, EFFECT_TAG)
-		rays:SetAttribute(EFFECT_ATTRIBUTE, true)
-		rays.Parent = Lighting
+		pcall(function()
+			local rays = Instance.new("SunRaysEffect")
+			rays.Name = "ChapterSunRays"
+			rays.Intensity = profile.SunRays.Intensity
+			rays.Spread = profile.SunRays.Spread
+			CollectionService:AddTag(rays, EFFECT_TAG)
+			rays:SetAttribute(EFFECT_ATTRIBUTE, true)
+			rays.Parent = Lighting
+		end)
 	end
 
 	if profile.Sky then
-		local sky = Instance.new("Sky")
-		sky.Name = "ChapterSky"
-		sky.CelestialBodiesShown = profile.Sky.CelestialBodiesShown
-		sky.StarCount = profile.Sky.StarCount
-		if profile.Sky.MoonAngularSize then
-			sky.MoonAngularSize = profile.Sky.MoonAngularSize
-		end
-		if profile.Sky.SunAngularSize then
-			sky.SunAngularSize = profile.Sky.SunAngularSize
-		end
-		CollectionService:AddTag(sky, EFFECT_TAG)
-		sky:SetAttribute(EFFECT_ATTRIBUTE, true)
-		sky.Parent = Lighting
+		pcall(function()
+			local sky = Instance.new("Sky")
+			sky.Name = "ChapterSky"
+			sky.CelestialBodiesShown = profile.Sky.CelestialBodiesShown
+			sky.StarCount = profile.Sky.StarCount
+			if profile.Sky.MoonAngularSize then
+				sky.MoonAngularSize = profile.Sky.MoonAngularSize
+			end
+			if profile.Sky.SunAngularSize then
+				sky.SunAngularSize = profile.Sky.SunAngularSize
+			end
+			CollectionService:AddTag(sky, EFFECT_TAG)
+			sky:SetAttribute(EFFECT_ATTRIBUTE, true)
+			sky.Parent = Lighting
+		end)
 	end
 
 	if profile.DepthOfField then
-		local dof = Instance.new("DepthOfFieldEffect")
-		dof.Name = "ChapterDepthOfField"
-		dof.NearIntensity = profile.DepthOfField.NearIntensity
-		dof.FarIntensity = profile.DepthOfField.FarIntensity
-		dof.FocusDistance = profile.DepthOfField.FocusDistance
-		dof.InFocusRadius = profile.DepthOfField.InFocusRadius
-		CollectionService:AddTag(dof, EFFECT_TAG)
-		dof:SetAttribute(EFFECT_ATTRIBUTE, true)
-		dof.Parent = Lighting
+		pcall(function()
+			local dof = Instance.new("DepthOfFieldEffect")
+			dof.Name = "ChapterDepthOfField"
+			dof.NearIntensity = profile.DepthOfField.NearIntensity
+			dof.FarIntensity = profile.DepthOfField.FarIntensity
+			dof.FocusDistance = profile.DepthOfField.FocusDistance
+			dof.InFocusRadius = profile.DepthOfField.InFocusRadius
+			CollectionService:AddTag(dof, EFFECT_TAG)
+			dof:SetAttribute(EFFECT_ATTRIBUTE, true)
+			dof.Parent = Lighting
+		end)
 	end
 
 	print(string.format("[LightingProfiles] Applied lighting profile '%s'.", name))
@@ -221,10 +249,14 @@ end
 	Studio Command Bar preview helper:
 		require(game.ReplicatedStorage.Shared.LightingProfiles).Preview("Dusk")
 	(defaults to "Dusk" if no profile name is passed).
+	Attempts to set LightingStyle = Realistic via pcall in edit mode only.
 --]]
 function LightingProfiles.Preview(name: string?): boolean
 	local targetName = if name ~= nil and name ~= "" then name else "Dusk"
 	print(string.format("[LightingProfiles] Previewing profile '%s' in Studio edit mode...", targetName))
+	pcall(function()
+		Lighting.LightingStyle = Enum.LightingStyle.Realistic
+	end)
 	return LightingProfiles.ApplyProfile(targetName)
 end
 

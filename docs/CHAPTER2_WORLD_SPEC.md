@@ -171,7 +171,32 @@ This document defines the canonical geographic layout, dimensions, elevations, c
 
 ---
 
-## 5. Forest and Atmosphere Commands
+## 5. Forest, Vegetation & Atmosphere Specification
+
+### Technical Budgets & Geometry Rules
+- **Total Part Budget:** Max 110,000 parts for all procedural vegetation.
+- **Tier A Models (within 180 studs of playable lines):** At most 14 parts per model (`SpruceTall`: 14, `SpruceMid`: 10, `SpruceSmall`: 9, `Pine`: 14, `Birch`: 10, `DeadSnag`: 5).
+- **Tier B Models (`FarSpruce`, 180 to 520 studs and ridge lines):** Strictly at most 4 parts per model (single canopy tier of crossed wedges, no separate trunk, `CastShadow = false`).
+- **Trunk Geometry & Materials:**
+  - Built strictly from vertical cylinder parts (`Shape = Enum.PartType.Cylinder` rotated 90° around Z so cylinder axis is vertical).
+  - Material: `Enum.Material.Concrete` (zero brick or wood plank procedural patterns).
+  - Palette: Dark brown-grey `#36302A` (`PALETTE.TrunkDark`). Birch bark `#D5D3CA` (`PALETTE.BirchBark`). Dead snag `#5C5852` (`PALETTE.DeadWood`).
+  - Tapered with two stacked cylinders (thick lower, thin upper) on tall trees.
+- **Foliage Cone Geometry (Crossed Triangular Prisms):**
+  - Built strictly from native `WedgePart` primitives (zero `SpecialMesh` or `MeshPart` dependencies).
+  - Method: 2 crossed triangular prisms per tier (2 WedgeParts per prism = 4 wedges per tier).
+  - Geometry: Two back-to-back WedgeParts meet at a central vertical ridge to form a symmetrical gabled triangular prism. Crossing two identical prisms at 90° around Y forms an 8-pointed star volume with sharp downward-sloping hips and triangular silhouettes from all 360° viewpoints.
+  - Alternating yaw: Consecutive tiers alternate yaw by 45° to provide an organic, non-uniform conifer silhouette.
+  - Material: `Enum.Material.SmoothPlastic` (matte finish, zero noisy procedural tiling).
+  - Foliage height coverage: At least 60% of total model height on foliage-bearing species.
+- **Auto-Thinning Priority:** If `DryRun` exceeds technical limits, thin Tier B first to preserve foreground density along playable lines, then reduce Tier A radius if necessary.
+
+### Known Roblox Limits
+- **`Lighting.LightingStyle`:** Cannot be set by Lua scripts at runtime (requires `PluginOrOpenCloud` capability). Normal runtime code paths omit this property; developers must set `LightingStyle = Realistic` manually in Studio's Properties window.
+- **`Terrain.Decoration`:** Not scriptable via Lua scripts at runtime (read-only/elevated security). Must be toggled manually in Studio's Terrain properties.
+- **`SpecialMesh` Legacy Shapes:** Legacy procedural shapes (such as `MeshType.Pyramid`) fail to render reliably across modern Studio builds; all procedural assets must use standard primitive `Part` and `WedgePart` geometry.
+
+### Studio Generation, Preview & Testing Commands
 All commands run from the Roblox Studio Command Bar in edit mode.
 
 - **Preview Dusk Lighting Profile:**
@@ -180,7 +205,17 @@ All commands run from the Roblox Studio Command Bar in edit mode.
   ```
   *(To restore default menu lighting: `require(game.ReplicatedStorage.Shared.LightingProfiles).Apply("Menu")`)*
 
-- **Asset Library Validation:**
+- **Asset Library Tree Preview (Spawns row of 7 templates 60 studs ahead of camera):**
+  ```luau
+  require(game.ServerScriptService.tools.AssetLibrary).Preview()
+  ```
+
+- **Clear Tree Preview (Removes only `Workspace.World.Generated.TreePreview`):**
+  ```luau
+  require(game.ServerScriptService.tools.AssetLibrary).ClearPreview()
+  ```
+
+- **Asset Library Validation (Geometry, materials, budgets, and coverage):**
   ```luau
   require(game.ServerScriptService.tools.AssetLibrary:Clone()).SelfTest()
   ```

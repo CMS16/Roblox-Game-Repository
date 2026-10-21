@@ -602,7 +602,7 @@ local function unloadMap()
 	end
 
 	-- Restore default menu lighting profile and cleanup chapter lighting effects
-	LightingProfiles.RestoreMenuProfile()
+	pcall(LightingProfiles.RestoreMenuProfile)
 end
 
 MapManager.UnloadMap = unloadMap
@@ -702,7 +702,7 @@ function MapManager.LoadMap(chapterId: number, optionalConfig: ChapterConfig?): 
 	end
 
 	if lightingProfileName then
-		LightingProfiles.ApplyProfile(lightingProfileName)
+		pcall(LightingProfiles.ApplyProfile, lightingProfileName)
 	end
 
 	return loadedModel

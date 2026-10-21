@@ -71,7 +71,7 @@ local ForestConfig = {
 	budgets = {
 		maxTierA = 6000,
 		maxTierB = 12000,
-		maxTotalParts = 90000,
+		maxTotalParts = 110000,
 	},
 }
 
@@ -296,7 +296,7 @@ local function evaluateCandidates(): ({ TreeCandidate }, { [string]: number }, {
 				end
 				tier = "TierB"
 				species = "FarSpruce"
-				parts = 2
+				parts = AssetLibrary.GetPartCount("FarSpruce")
 			else
 				-- Beyond 520 studs: only ridge and skirt tree line
 				if not onRidge then
@@ -307,7 +307,7 @@ local function evaluateCandidates(): ({ TreeCandidate }, { [string]: number }, {
 				end
 				tier = "TierB"
 				species = "FarSpruce"
-				parts = 2
+				parts = AssetLibrary.GetPartCount("FarSpruce")
 			end
 
 			-- Natural variation
@@ -339,16 +339,33 @@ local function evaluateCandidates(): ({ TreeCandidate }, { [string]: number }, {
 	-- =============================================================
 	-- BUDGET CHECK & DETERMINISTIC AUTO-THINNING
 	-- =============================================================
-	local thinFactor = 1.0
 	local maxA = ForestConfig.budgets.maxTierA
 	local maxB = ForestConfig.budgets.maxTierB
 	local maxParts = ForestConfig.budgets.maxTotalParts
+	local thinFactorB = 1.0
+	local thinFactorA = 1.0
 
 	if tierCounts.TierA > maxA or tierCounts.TierB > maxB or totalParts > maxParts then
-		local factorA = if tierCounts.TierA > maxA then (maxA / tierCounts.TierA) else 1.0
-		local factorB = if tierCounts.TierB > maxB then (maxB / tierCounts.TierB) else 1.0
-		local factorParts = if totalParts > maxParts then (maxParts / totalParts) else 1.0
-		thinFactor = math.min(factorA, factorB, factorParts) * 0.98 -- slight safety margin
+		-- Prioritize thinning Tier B first to preserve foreground density along playable lines
+		local excessParts = math.max(0, totalParts - maxParts)
+		local excessB = math.max(0, tierCounts.TierB - maxB)
+		local partsB = tierCounts.TierB * AssetLibrary.GetPartCount("FarSpruce")
+
+		if excessB > 0 or (excessParts > 0 and partsB > 0) then
+			local countFactorB = if tierCounts.TierB > maxB then (maxB / tierCounts.TierB) else 1.0
+			local targetBParts = math.max(0, partsB - excessParts)
+			local partsFactorB = if partsB > 0 then (targetBParts / partsB) else 1.0
+			thinFactorB = math.min(countFactorB, partsFactorB) * 0.98
+		end
+
+		-- If thinning Tier B entirely is still not enough, or Tier A exceeds maxTierA, thin Tier A
+		local remainingExcess = excessParts - (partsB * (1 - thinFactorB))
+		if tierCounts.TierA > maxA or remainingExcess > 0 then
+			local countFactorA = if tierCounts.TierA > maxA then (maxA / tierCounts.TierA) else 1.0
+			local partsA = totalParts - partsB
+			local partsFactorA = if partsA > 0 and remainingExcess > 0 then math.max(0.1, (partsA - remainingExcess) / partsA) else 1.0
+			thinFactorA = math.min(countFactorA, partsFactorA) * 0.98
+		end
 
 		local thinnedCandidates: { TreeCandidate } = {}
 		local thinnedSpeciesCounts: { [string]: number } = {
@@ -359,7 +376,8 @@ local function evaluateCandidates(): ({ TreeCandidate }, { [string]: number }, {
 
 		local thinRng = Random.new(ForestConfig.seed + 101)
 		for _, c in ipairs(candidates) do
-			if thinRng:NextNumber() <= thinFactor then
+			local threshold = if c.tier == "TierB" then thinFactorB else thinFactorA
+			if thinRng:NextNumber() <= threshold then
 				table.insert(thinnedCandidates, c)
 				thinnedSpeciesCounts[c.species] += 1
 				thinnedTierCounts[c.tier] += 1
@@ -373,7 +391,8 @@ local function evaluateCandidates(): ({ TreeCandidate }, { [string]: number }, {
 		totalParts = thinnedTotalParts
 	end
 
-	return candidates, speciesCounts, tierCounts, totalParts, thinFactor
+	local effectiveThinFactor = math.min(thinFactorA, thinFactorB)
+	return candidates, speciesCounts, tierCounts, totalParts, effectiveThinFactor
 end
 
 --[[
@@ -715,3 +734,4 @@ function ForestGen.SelfTest(): boolean
 end
 
 return ForestGen
+
